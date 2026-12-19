@@ -62,9 +62,11 @@ Use two clients and a test account with `vanish.allow`. Back up the test instanc
 | Loading or reconnecting | With automatic Vanish enabled, disconnect during the initial snapshot and reconnect. A previous timer must not change the new connection. |
 | No permission | A player without Vanish permissions stays visible and cannot hide. |
 | Saved state | Revoke the last Vanish grant before reloading. The player stays visible. A vetoed restore retries on a later login if the grant is still valid. |
+| Vetoed reconnect | When Rust keeps a returning staff member hidden after a restore veto, check that a second client receives no signals or effects from them. Confirm normal output resumes when they reappear. |
 | Disconnect options | Turn off both automatic options and keeping staff hidden on disconnect. Regular staff return visible. Permanent staff return hidden without a reappearance sound. |
 | Door and storage locks | Confirm the reload shortcut respects attached locks. Only grant bypass with the hook enabled and `vanish.unlock`. Check unlocked objects still work. |
 | Cleanup | Check that ending spectate restores the hidden state. Unload with a reappearance veto active and verify normal visibility and interaction from both clients. |
+| Sleeping staff | Disconnect while hidden, then unload Vanish. Verify the sleeper is visible and interactive. Reload and confirm only eligible sleepers hide again. Repeat with underground relocation enabled. |
 
 Outside the calendar event, mark the calendar checks as pending. Do not manufacture a claim or force an event to fill a test result.
 

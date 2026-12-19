@@ -8,7 +8,9 @@ Both ownership prefixes now return the original item for a hidden player. Visibl
 
 On reconnect, Rust may already have registered the player as invisible. The change avoids adding the same player twice, ignores delayed callbacks from a previous connection and respects a veto from `OnVanishDisappear` before tracking the player. It also replaces the deprecated ID accessor with a numeric comparison.
 
-Saved players need a current grant. A vetoed restore remains pending, permanent staff reconnect without reappearing and regular staff follow the disconnect setting. The patch also cleans up Vanish on unload, handles same-frame component replacement and applies the lock permission to reload interactions on doors and storage.
+Saved players need a current grant. A vetoed restore remains pending, with signals and effects filtered while Rust still hides the permitted player. Permanent staff reconnect without reappearing and regular staff follow the disconnect setting.
+
+Unload restores normal visibility for active staff and sleepers. Reload checks sleeper permissions again. The patch also handles same-frame component replacement and applies the lock permission to reload interactions on doors and storage.
 
 The command accepts Boolean arguments in any capitalization. A null player list loads as empty. New automatic Vanish settings use the correct `vanish.allow` label and existing `vanish.use` labels still work.
 

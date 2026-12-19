@@ -7,8 +7,8 @@ Based on [Vanish 2.1.6](https://umod.org/plugins/vanish/updates) by Whispers88.
 - Fix `RPC Error in RPC_RequestGift` when a hidden admin claims an Advent Calendar reward. Both `SetItemOwnership` overloads now return the original item to `GiveItem`.
 - Restore hidden admins on reconnect without adding them to Rust’s invisibility list twice or rebuilding an active Vanish component.
 - Ignore delayed snapshot callbacks after disconnect or connection replacement.
-- Keep players out of the hidden list when another plugin vetoes the transition.
-- Retry a vetoed restore on a later login and check current permissions before restoring saved players.
+- Retry vetoed restores on a later login. While Rust still hides a permitted player awaiting restore, filter their signals and effects without activating Vanish.
+- Check current permissions before restoring saved players. Release hidden sleepers on unload and restore eligible sleepers when Vanish loads again.
 - Honor the disconnect setting for regular staff and avoid reappearance effects when permanent staff reconnect.
 - Clean up Vanish on unload even when another plugin blocks ordinary reappearance. Preserve a replacement component when toggling or spectating in the same frame.
 - Apply the lock hook setting and `vanish.unlock` to the reload shortcut on doors and storage.

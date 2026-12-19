@@ -30,11 +30,17 @@ members = [member(signature) for signature in (
     "private void OnPlayerSpectate(",
     "private void OnPlayerSpectateEnd(",
     "private object CanUseLockedEntity(",
+    '[HarmonyPatch(typeof(BaseEntity), "SignalBroadcast"',
+    '[HarmonyPatch(typeof(EffectNetwork), "Send"',
     '[HarmonyPatch(typeof(Item), "SetItemOwnership", typeof(BasePlayer), typeof(Translate.Phrase))',
     '[HarmonyPatch(typeof(Item), "SetItemOwnership", typeof(BasePlayer), typeof(string))',
 )]
+members.extend(line for line in code.splitlines()
+               if "private " in line and (" _hiddenOffline = new " in line or " _sleepPositions = " in line))
 # These helpers are absent when comparing the unpatched upstream plugin.
-for signature in ("private void RestorePlayer(", "private void RemovePositionUpdates(", "private bool CanInteract("):
+for signature in ("private void RestorePlayer(", "private void RemovePositionUpdates(", "private bool CanInteract(",
+                  "private void RestoreVisibility(", "private bool CanRestore(", "private static bool HasConcealment(",
+                  "private bool NeedsCleanup(", "private static bool ShouldFilterOutput(", "private void MoveSleeperBelowTerrain("):
     if signature in code:
         members.append(member(signature))
 component = [member(signature, 12) for signature in ("private void FixedUpdate(", "private void OnDestroy(")]

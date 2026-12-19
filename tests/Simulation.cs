@@ -17,6 +17,7 @@ partial class Simulation
         {
             BasePlayer.invisPlayers.Clear();
             BasePlayer.Found = null;
+            Effect.server.Runs = 0;
             Interface.veto = false;
             Interface.reappearCalls = 0;
             try { run(); Console.WriteLine("PASS " + name); }
@@ -48,7 +49,7 @@ partial class Simulation
             Require(player.isInvisible && BasePlayer.invisPlayers.Contains(player));
             player.IsConnected = false;
             plugin.OnPlayerDisconnected(player, "quit");
-            Require(!plugin._hiddenPlayers.IsHidden(player.userID));
+            Require(!_hiddenPlayers.IsHidden(player.userID));
             // Rust restores its native registration while Vanish waits for the snapshot.
             BasePlayer.invisPlayers.Remove(player);
             player.Connection = new Connection();
@@ -58,7 +59,7 @@ partial class Simulation
             BasePlayer.invisPlayers.Add(player);
             player.Receiving = false;
             plugin.timer.pending();
-            Require(plugin._hiddenPlayers.IsHidden(player.userID) && player.Updates == 2);
+            Require(_hiddenPlayers.IsHidden(player.userID) && player.Updates == 2);
             Require(BasePlayer.invisPlayers.Count == 1 && player.isInvisible);
             Require(plugin._hiddenOffline.Count == 0);
         });
@@ -78,7 +79,7 @@ partial class Simulation
             var player = new BasePlayer { isInvisible = true, limitNetworking = true };
             BasePlayer.invisPlayers.Add(player);
             plugin.OnPlayerConnected(player);
-            Require(!plugin._hiddenPlayers.IsHidden(player.userID) && player.Updates == 0);
+            Require(!_hiddenPlayers.IsHidden(player.userID) && player.Updates == 0);
             player.IsConnected = false;
             plugin.OnPlayerDisconnected(player, "quit");
             Require(plugin._hiddenOffline.Count == 0);
@@ -122,7 +123,7 @@ partial class Simulation
             Require(!player.limitNetworking && !player.isInvisible && plugin._hiddenOffline.Count == 0);
             player.IsConnected = true;
             plugin.OnPlayerConnected(player);
-            Require(!player.limitNetworking && !plugin._hiddenPlayers.IsHidden(player.userID));
+            Require(!player.limitNetworking && !_hiddenPlayers.IsHidden(player.userID));
         });
         Test("A veto cannot keep a disconnected player active when hiding is disabled", () =>
         {
@@ -134,7 +135,7 @@ partial class Simulation
             Interface.veto = true;
             plugin.OnPlayerDisconnected(player, "quit");
             player.EndFrame();
-            Require(!player.limitNetworking && !plugin._hiddenPlayers.IsHidden(player.userID));
+            Require(!player.limitNetworking && !_hiddenPlayers.IsHidden(player.userID));
             Require(player.GetComponents<VanishPositionUpdate>().Length == 0 && plugin._hiddenOffline.Count == 0);
         });
         Test("Automatic disconnect still restores a permitted player", () =>
@@ -146,7 +147,7 @@ partial class Simulation
             Require(plugin._hiddenOffline.Contains(player.userID));
             player.IsConnected = true;
             plugin.OnPlayerConnected(player);
-            Require(plugin._hiddenPlayers.IsHidden(player.userID) && plugin._hiddenOffline.Count == 0);
+            Require(_hiddenPlayers.IsHidden(player.userID) && plugin._hiddenOffline.Count == 0);
         });
         Test("Reload checks current grants before restoring saved players", () =>
         {
@@ -172,6 +173,112 @@ partial class Simulation
             player.EndFrame();
             Require(!player.limitNetworking && !player.isInvisible && !BasePlayer.invisPlayers.Contains(player));
             Require(player.GetComponents<VanishPositionUpdate>().Length == 0 && plugin._hiddenOffline.Contains(player.userID));
+        });
+        foreach (bool permanent in new[] { false, true })
+        Test($"Unload releases a disconnected sleeper and reload restores it, permanent={permanent}", () =>
+        {
+            var plugin = new Simulation { authorized = !permanent, permanent = permanent };
+            var player = BasePlayer.Found = new BasePlayer();
+            plugin.Disappear(player);
+            player.IsConnected = false;
+            plugin.OnPlayerDisconnected(player, "quit");
+            player.EndFrame();
+            // Rust removes the active lookup and native registration when the player sleeps.
+            BasePlayer.invisPlayers.Remove(player);
+            player.Connection = null;
+            plugin.config.PublicSound = true;
+            plugin.Unload();
+            Require(!player.isInvisible && !player.limitNetworking && player.syncPosition && player.ColliderEnabled);
+            Require(player.OfflineCalls == 0 && Effect.server.Runs == 0);
+            Require(plugin.Saved == "[42]");
+
+            var next = new Simulation { authorized = !permanent, permanent = permanent };
+            next._hiddenOfflineData.Json = plugin.Saved;
+            next.LoadData();
+            next.InitVanishedPlayers();
+            Require(player.limitNetworking && !player.syncPosition && !player.ColliderEnabled);
+            Require(_hiddenPlayers.Count == 0 && next._hiddenOffline.Contains(player.userID));
+        });
+        Test("Unload leaves missing and visible records alone", () =>
+        {
+            var plugin = new Simulation();
+            var player = BasePlayer.Found = new BasePlayer { IsConnected = false };
+            plugin._hiddenOffline.Add(player.userID);
+            plugin._hiddenOffline.Add(43);
+            plugin.Unload();
+            Require(player.NetworkUpdates == 0 && player.OfflineCalls == 0);
+            Require(JsonConvert.DeserializeObject<HashSet<ulong>>(plugin.Saved).SetEquals(new ulong[] { 42, 43 }));
+        });
+        foreach (var (moved, visible) in new[] { (false, false), (true, false), (false, true) })
+        Test($"Unload reverses only Vanish's own underground move, moved again={moved}, visible={visible}", () =>
+        {
+            var plugin = new Simulation();
+            plugin.config.UnderWorldOnDisconnect = true;
+            var original = new Vector3(1, 2, 3);
+            var player = BasePlayer.Found = new BasePlayer { position = original };
+            plugin.Disappear(player);
+            player.IsConnected = false;
+            plugin.OnPlayerDisconnected(player, "quit");
+            Require(player.position.y < 0);
+            var other = new Vector3(5, -8, 6);
+            if (moved) player.position = other;
+            if (visible) player.isInvisible = player.limitNetworking = false;
+            plugin.Unload();
+            Require(player.position == (moved ? other : original));
+        });
+        Test("A revoked grant cannot leave a returning player at the sleeper location", () =>
+        {
+            var plugin = new Simulation();
+            plugin.config.UnderWorldOnDisconnect = true;
+            plugin.config.AboveWorldOnConnect = false;
+            var original = new Vector3(1, 2, 3);
+            var player = BasePlayer.Found = new BasePlayer { position = original };
+            plugin.Disappear(player);
+            player.IsConnected = false;
+            plugin.OnPlayerDisconnected(player, "quit");
+            Require(player.position.y < 0);
+            plugin.authorized = false;
+            player.IsConnected = true;
+            plugin.OnPlayerConnected(player);
+            Require(player.position == original && player.ColliderEnabled && !player.limitNetworking);
+        });
+        Test("A veto protects retained native concealment without activating Vanish", () =>
+        {
+            var plugin = new Simulation();
+            var player = BasePlayer.Found = new BasePlayer();
+            plugin.Disappear(player);
+            CheckOutput(player, filtered: true);
+            player.IsConnected = false;
+            plugin.OnPlayerDisconnected(player, "quit");
+            player.EndFrame();
+            BasePlayer.invisPlayers.Remove(player);
+            player.IsConnected = true;
+            Interface.veto = true;
+            plugin.OnPlayerConnected(player);
+            Require(_hiddenPlayers.Count == 0 && player.Updates == 1 && player.limitNetworking);
+            Require(plugin._hiddenOffline.Contains(player.userID));
+            CheckOutput(player, filtered: true);
+            player.isInvisible = player.limitNetworking = false;
+            CheckOutput(player, filtered: false);
+            Interface.veto = false;
+            plugin.OnPlayerConnected(player);
+            Require(_hiddenPlayers.IsHidden(player.userID) && plugin._hiddenOffline.Count == 0);
+            plugin.Reappear(player);
+            CheckOutput(player, filtered: false);
+        });
+        Test("Pending filters require saved state, current permission and native concealment", () =>
+        {
+            var plugin = new Simulation();
+            var player = BasePlayer.Found = new BasePlayer { isInvisible = true };
+            CheckOutput(player, filtered: false);
+            plugin._hiddenOffline.Add(player.userID);
+            Interface.veto = true;
+            plugin.OnPlayerConnected(player);
+            CheckOutput(player, filtered: true);
+            plugin.authorized = false;
+            CheckOutput(player, filtered: false);
+            plugin.Unload();
+            Require(!player.isInvisible && plugin.Saved == "[42]");
         });
         Test("Null saved data initializes an empty list", () =>
         {
@@ -237,7 +344,7 @@ partial class Simulation
             player.IsConnected = false;
             player.Receiving = false;
             plugin.timer.pending();
-            Require(!player.isInvisible && !plugin._hiddenPlayers.IsHidden(player.userID));
+            Require(!player.isInvisible && !_hiddenPlayers.IsHidden(player.userID));
         });
         Test("Vetoed transition leaves tracking unchanged", () =>
         {
@@ -245,10 +352,19 @@ partial class Simulation
             var player = new BasePlayer();
             Interface.veto = true;
             plugin.Disappear(player);
-            Require(!plugin._hiddenPlayers.IsHidden(player.userID) && !player.isInvisible);
+            Require(!_hiddenPlayers.IsHidden(player.userID) && !player.isInvisible);
         });
         TestInteractions(Test);
         return failures;
+    }
+
+    static void CheckOutput(BasePlayer player, bool filtered)
+    {
+        var entity = new BaseEntity();
+        entity.SignalBroadcast(default, "", new Connection { userid = player.userID }, "", 0);
+        var effect = new Effect { source = player.userID };
+        EffectNetwork.Send(effect, default);
+        Require(entity.Broadcast == !filtered && effect.Sent == !filtered);
     }
 
     static void Require(bool ok) { if (!ok) throw new Exception("unexpected player or item state"); }
@@ -274,7 +390,8 @@ partial class Simulation
     public partial class BasePlayer : BaseEntity, IPlayer
     {
         public static BasePlayer Found;
-        public static BasePlayer FindByID(ulong id) => Found?.userID == id ? Found : null;
+        public static BasePlayer FindByID(ulong id) => Found?.userID == id && Found.IsConnected ? Found : null;
+        public static BasePlayer FindAwakeOrSleepingByID(ulong id) => Found?.userID == id ? Found : null;
         public static NativePlayers invisPlayers = new();
         public Connection Connection = new();
         public ulong userID = 42;
@@ -295,37 +412,39 @@ partial class Simulation
         public Vector3 position = new(0, 0, 0);
         public static void ResetAntiHack(BasePlayer p, params object[] args) {}
         public void UpdateNetworkGroup() {}
-        public void SendNetworkUpdate() {}
-        public void EnablePlayerCollider() {}
+        public int NetworkUpdates, OfflineCalls;
+        public bool ColliderEnabled = true;
+        public void SendNetworkUpdate() => NetworkUpdates++;
+        public void EnablePlayerCollider() => ColliderEnabled = !isInvisible && !limitNetworking;
         public BasePlayer GetHeldEntity() => null;
         public void SetHeld(bool value) {}
         public void PauseFlyHackDetection(float time) {}
-        public void DisablePlayerCollider() {}
+        public void DisablePlayerCollider() => ColliderEnabled = false;
         public void OnNetworkSubscribersLeave(object list) {}
         public void OcclusionMakeSubscribersForget() {}
-        public void SendVoiceMutedByInvisibility() {}
-        public void SendConsoleCommand(string command) {}
+        public void SendVoiceMutedByInvisibility() { if (!IsConnected) OfflineCalls++; }
+        public void SendConsoleCommand(string command) { if (!IsConnected) OfflineCalls++; }
     }
     public record Vector3(float x, float y, float z)
     {
         public static readonly Vector3 zero = new(0, 0, 0), one = new(1, 1, 1);
     }
-    public class Connection { public bool active; public bool connected => false; public bool isAuthenticated => false; public object player => null; }
+    public class Connection { public ulong userid; public bool active; public bool connected => false; public bool isAuthenticated => false; public object player => null; }
     class Timer { public Action pending; public void Once(float delay, Action action) => pending = action; }
     readonly Timer timer = new();
-    readonly VanishedPlayers _hiddenPlayers = new();
-    List<ulong> _hiddenOffline = new();
+    static VanishedPlayers _hiddenPlayers;
     const string PermAllow = "vanish.allow", PermVanish = "vanish.permanent", noclip = "noclip";
     const string PermUnlock = "vanish.unlock", PermInvView = "vanish.invviewer";
     readonly object cachedVanishUI = null;
     readonly Configuration config = new();
     static Simulation vanish;
-    Simulation() { vanish = this; }
+    Simulation() { vanish = this; _hiddenPlayers = new(); }
     object _registeredhooks { get; set; }
     object _EmptyDmgList { get; set; }
-    class SavedData { public T ReadObject<T>() => JsonConvert.DeserializeObject<T>("null"); }
+    class SavedData { public string Json = "null"; public T ReadObject<T>() => JsonConvert.DeserializeObject<T>(Json); }
     readonly SavedData _hiddenOfflineData = new();
-    void SaveData() {}
+    string Saved;
+    void SaveData() => Saved = JsonConvert.SerializeObject(_hiddenOffline);
     void Puts(string msg) {}
     bool IsInvisible(BasePlayer player) => player._limitedNetworking;
     bool authorized = true, permanent, unlock;
@@ -355,7 +474,26 @@ partial class Simulation
     static class Net { public static readonly Server sv = new(); public class Server { public Connection[] connections => Array.Empty<Connection>(); } }
     static class Pool { public static T Get<T>() where T : new() => new T(); public static void FreeUnmanaged<T>(ref T t) {} }
     static class ServerOcclusion { public static bool OcclusionEnabled => false; }
-    static class Effect { public static readonly Server server = new(); public class Server { public void Run(string sound, Vector3 pos) {} } }
+    public partial class BaseEntity
+    {
+        public enum Signal { }
+        public bool Broadcast;
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public void SignalBroadcast(Signal signal, string arg, Connection sourceConnection, string fallbackEffect, float maxDistance) => Broadcast = true;
+    }
+    class Effect
+    {
+        public ulong source;
+        public bool Sent;
+        public static readonly Server server = new();
+        public class Server { public int Runs; public void Run(string sound, Vector3 pos) => Runs++; }
+    }
+    enum EntityNetworkRange { }
+    static class EffectNetwork
+    {
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public static void Send(Effect effect, EntityNetworkRange networkRange) => effect.Sent = true;
+    }
     static class CuiHelper { public static void AddUi(BasePlayer p, object ui) {} public static void DestroyUi(BasePlayer p, string name) {} }
     static class TerrainMeta { public static class HeightMap { public static float GetHeight(Vector3 p) => 0; } }
 }

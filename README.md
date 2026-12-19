@@ -8,7 +8,7 @@ Vanish lets Rust admins observe players without being seen. Use `/vanish` to hid
 
 ## Install or upgrade
 
-Vanish requires Rust Dedicated with Oxide and [Publicizer](https://docs.oxidemod.com/guides/developers/publicizer). Test on a private server first. Ask staff to reappear before upgrading because a reload can briefly reveal them.
+Vanish requires Rust Dedicated with Oxide and [Publicizer](https://docs.oxidemod.com/guides/developers/publicizer). Test on a private server first. A reload can briefly reveal hidden staff and sleepers. Before upgrading, follow the [staff visibility steps](#before-an-upgrade-or-rollback).
 
 1. Download `Vanish.cs` and `SHA256SUMS` from the same [release](https://github.com/envesko/rust-vanish/releases). Verify the plugin’s checksum.
 2. Back up any existing `oxide/plugins/Vanish.cs`, `oxide/config/Vanish.json` and `oxide/data/VanishPlayers.json` outside the plugins directory.
@@ -37,11 +37,17 @@ Adjust options in `oxide/config/Vanish.json`. The damage hook is off by default.
 
 Turn off “Keep a vanished player hidden on disconnect” to clear Vanish when a staff member leaves. Permanent staff stay hidden. Automatic Vanish on connect applies separately at the next login.
 
+## Before an upgrade or rollback
+
+1. Record each affected staff member’s grants. For permanent staff, temporarily remove `vanish.permanent`, including any inherited grant, and make sure they have `vanish.allow`.
+2. Have staff run `/vanish false`. Confirm visibility from a second client. If another plugin blocks reappearance, resolve that first.
+3. After the replacement loads, restore the original grants and group memberships. Remove any temporary access and verify each staff member’s visibility.
+
 ## Troubleshooting
 
 - If a calendar claim fails, check the loaded version and try an account with an unclaimed day. Confirm the reward reaches the inventory.
 - If a reconnect logs a duplicate key, include the plugin and server versions, auto-vanish setting and whether the player was still loading in a [redacted report](CONTRIBUTING.md#report-a-problem).
-- To roll back, have staff reappear and restore the previous `Vanish.cs`. If the settings file now uses the new labels, restore the matching `Vanish.json` backup too. Check the loaded version with `oxide.plugins`.
+- To roll back, follow the [staff visibility steps](#before-an-upgrade-or-rollback) and restore the previous `Vanish.cs`. If the settings file now uses the new labels, restore the matching `Vanish.json` backup too. Check the loaded version with `oxide.plugins`.
 
 ## Credits and license
 
