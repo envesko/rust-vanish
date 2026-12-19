@@ -1,0 +1,69 @@
+# Contributing to Vanish
+
+Help us reproduce a Rust server problem, improve the documentation or propose a focused fix. This repository maintains [Envesko’s edition](README.md). For a fix intended for Whispers88’s original release, see the [uMod guide](docs/UMOD.md).
+
+## Report a problem
+
+Open an issue with a short title that describes what happened. Check for an existing report first. Include the following details.
+
+- Rust build, Oxide version, Vanish version and edition.
+- Steps to reproduce on a private server, expected behavior and observed result.
+- Whether the test player was hidden, reconnecting or still loading. Mention relevant permissions and settings.
+- The smallest useful error excerpt. Remove player names, IDs, addresses, passwords, tokens and chat.
+
+Keep save files, player lists and full server logs private. If the issue could expose staff or grant access, contact the maintainers privately before sharing a reproduction.
+
+## Propose a change
+
+Discuss new features in an issue before writing code. For a fix, start from the current `development` branch and keep the change limited to the reported problem.
+
+1. Fork or clone the repository. In a clean checkout, fetch the latest branches and create a descriptive feature branch from `origin/development`.
+2. Reproduce the failure first. Add a test for the behavior and a control for the unaffected player or permission.
+3. Edit the root `Vanish.cs`. Keep it independently loadable. Preserve the plugin identity, MIT notice, configuration keys, data layout and public helpers.
+4. Run the checks below. Update the relevant documentation and [changelog](CHANGELOG.md). Leave release version changes to the maintainer unless agreed in advance.
+5. Open a pull request targeting `development`. Include the failure, fix, before and after evidence, and any checks you could not run. Keep unrelated changes in separate requests.
+
+From a clone of the main repository, create an isolated worktree. If you cloned a personal fork with only the default branch, add the original repository as `upstream` and substitute `upstream` for `origin` in these commands.
+
+```bash
+git fetch origin
+git worktree add -b fix/calendar-delivery ../vanish-calendar origin/development
+cd ../vanish-calendar
+```
+
+## Run the checks
+
+Use a source checkout with Git, Python 3.10 or later, a .NET 8 or newer SDK and the .NET 8 runtime. The first simulation restores Lib.Harmony from NuGet. On Linux, substitute `python3` for `python` if needed.
+
+```bash
+python tests/check.py
+python tools/package.py
+```
+
+The simulation runs the plugin’s actual Harmony prefixes and connection methods with stand-in game objects. It checks both ownership overloads, gift identity, visible players, stale callbacks, permission checks and hook vetoes. Use `python tests/check.py /path/to/previous/Vanish.cs` to compare a previous copy. The package command writes the installable files and checksums to `dist/`.
+
+For a full compile, supply local references from the same Rust and Oxide builds as the test server. Use the directory containing the matching publicized `Assembly-CSharp.dll`. Omit `--oxide` when the managed directory already includes Oxide.
+
+```bash
+python tools/compile.py --managed /path/to/RustDedicated_Data/Managed --oxide /path/to/oxide/Managed --publicized /path/to/publicized
+```
+
+Keep dependencies, binaries, credentials, logs and generated packages out of commits. A successful simulation or compile still needs in-game verification.
+
+## Test on a private server
+
+Use two clients and a test account with `vanish.allow`. Back up the test instance before changing versions. Record the build, version and results for the exact file tested.
+
+| Scenario | What to verify |
+| --- | --- |
+| Hidden calendar claim | On an eligible day, check inventory before and after claiming. Receive one reward, stay connected and remain invisible to the observer. A retry grants nothing extra. |
+| Visible calendar claim | Use a separate eligible account. Verify normal item ownership, inventory delivery and the daily limit. |
+| Hidden reconnect | Reconnect while hidden. Check the icon, observer visibility, voice behavior and both directions of `/vanish`. Check for duplicate keys or timer errors. |
+| Loading or reconnecting | With automatic Vanish enabled, disconnect during the initial snapshot and reconnect. A previous timer must not change the new connection. |
+| No permission | A player without Vanish permissions stays visible and cannot hide. |
+
+Outside the calendar event, mark the calendar checks as pending. Do not manufacture a claim or force an event to fill a test result.
+
+## After review
+
+Maintainers integrate reviewed changes through `development`, then compare the release candidate with `master`. [Preparing a GitHub release](RELEASING.md), [submitting an upstream patch](docs/UMOD.md) and installing a plugin are separate decisions.

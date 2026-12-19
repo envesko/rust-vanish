@@ -1,0 +1,89 @@
+name: Check and package Vanish
+
+on:
+  pull_request:
+    branches: [development, master]
+  workflow_dispatch:
+    inputs:
+      draft_tag:
+        description: "Leave empty for checks only. To draft a release, select master and enter an existing tag such as v2.1.7."
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '8.0.x'
+      - name: Test item delivery and reconnects
+        run: python3 tests/check.py
+      - name: Verify version, tag and package
+        env:
+          TAG: ${{ inputs.draft_tag }}
+        run: |
+          set -euo pipefail
+          python3 tools/package.py ${TAG:+"$TAG"}
+          if [[ -n "$TAG" ]]; then
+            [[ "$GITHUB_REF" == refs/heads/master ]] || { echo 'Select master to draft a release.'; exit 1; }
+            [[ "$(git rev-parse --verify "refs/tags/$TAG^{commit}")" == "$GITHUB_SHA" ]] ||
+              { echo 'The existing tag must point to this master commit.'; exit 1; }
+          fi
+          cd dist
+          sha256sum --check SHA256SUMS
+          {
+            echo '### Envesko release files'
+            echo '```'
+            cat SHA256SUMS
+            echo '```'
+            echo 'Check the private server results before publishing. No uMod submission or server installation runs here.'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vanish
+          path: |
+            dist/Vanish.cs
+            dist/Vanish-*.zip
+            dist/SHA256SUMS
+          if-no-files-found: error
+
+  draft:
+    needs: check
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.draft_tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vanish
+          path: dist
+      - name: Create a draft with verified assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.draft_tag }}
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum --check SHA256SUMS
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          [[ "$commit" == "$GITHUB_SHA" ]] || { echo 'Tag changed during checks.'; exit 1; }
+          repo="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          notes=$(cat <<EOF
+          Whispers88 maintains [Vanish](https://umod.org/plugins/vanish), originally written by Wulf. Patch by [Envesko](https://envesko.com).
+
+          [Download Vanish.cs]($repo/releases/download/$TAG/Vanish.cs) · [Installation]($repo/blob/$TAG/README.md#install-or-upgrade) · [Changelog]($repo/blob/$TAG/CHANGELOG.md)
+
+          Back up your existing file first. Install only Vanish.cs in oxide/plugins/.
+          EOF
+          )
+          gh release create "$TAG" Vanish.cs "Vanish-${TAG#v}.zip" SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Vanish ${TAG#v} for Rust (Envesko patch)" --notes "$notes"

@@ -1,0 +1,48 @@
+# ![Vanish for Rust, an independent patch by Envesko](docs/vanish.svg)
+
+Whispers88 maintains [Vanish](https://umod.org/plugins/vanish), originally written by Wulf. Patch by [Envesko](https://envesko.com).
+
+Vanish lets Rust admins observe players without being seen. Use `/vanish` to hide and again to reappear.
+
+[Download Vanish.cs](https://github.com/envesko/rust-vanish/releases/latest/download/Vanish.cs) · [Releases](https://github.com/envesko/rust-vanish/releases) · [Changelog](CHANGELOG.md) · [Permissions](#commands-and-permissions) · [Troubleshooting](#troubleshooting)
+
+## Install or upgrade
+
+Vanish requires Rust Dedicated with Oxide and [Publicizer](https://docs.oxidemod.com/guides/developers/publicizer). Test on a private server first. Ask staff to reappear before upgrading because a reload can briefly reveal them.
+
+1. Download `Vanish.cs` and `SHA256SUMS` from the same [release](https://github.com/envesko/rust-vanish/releases). Verify the plugin’s checksum.
+2. Back up any existing `oxide/plugins/Vanish.cs`, `oxide/config/Vanish.json` and `oxide/data/VanishPlayers.json` outside the plugins directory.
+3. Put a single copy of `Vanish.cs` in `oxide/plugins/`. [Oxide detects the replacement](https://docs.oxidemod.com/guides/owners/install-plugins) and reloads it. Keep your current settings and permissions.
+4. Run `oxide.plugins` in the server console. Confirm the loaded version matches your download and check for compiler or Harmony errors.
+5. Use a second client to confirm the admin disappears and reappears. Run the [private server checks](CONTRIBUTING.md#test-on-a-private-server) before rolling out.
+
+For a new install, grant only the permissions each trusted staff member needs. Replace `<staff-id>` with the account ID in the server console.
+
+```text
+oxide.grant user <staff-id> vanish.allow
+```
+
+## Commands and permissions
+
+| Permission | What it allows |
+| --- | --- |
+| `vanish.allow` | Toggle visibility with `/vanish`. Use `/vanish true` to hide or `/vanish false` to reappear. |
+| `vanish.permanent` | Keep a staff member hidden. They cannot toggle themselves visible. |
+| `vanish.invviewer` | Inspect inventories with `/inv` or `/invspy` by default. |
+| `vanish.unlock` | Use locked entities while hidden when the lock hook is enabled. |
+| `vanish.damage` | Deal damage while hidden when the damage hook is enabled. |
+| `vanish.teleport` | Hold reload while placing a map marker to teleport when enabled, hidden and unmounted. |
+
+Adjust options in `oxide/config/Vanish.json`. The damage hook is off by default. Two older auto-vanish setting names mention `vanish.use`. Keep those keys unchanged. Their permission check uses `vanish.allow`.
+
+## Troubleshooting
+
+- If a calendar claim fails, check the loaded version and try an account with an unclaimed day. Confirm the reward reaches the inventory.
+- If a reconnect logs a duplicate key, include the plugin and server versions, auto-vanish setting and whether the player was still loading in a [redacted report](CONTRIBUTING.md#report-a-problem).
+- To roll back, have staff reappear, restore the previous `Vanish.cs` and check its version with `oxide.plugins`. Keep the current settings and player data.
+
+## Credits and license
+
+The [upstream credits](https://umod.org/plugins/vanish#credits) also recognize Nogrod, Jake_Rich, nivex and dcode. The standalone file includes the [MIT license](LICENSE) and copyright notices for Wulf and Envesko’s modifications.
+
+[Contributor guide](CONTRIBUTING.md) · [Release guide](RELEASING.md) · [Contributing to uMod](docs/UMOD.md)

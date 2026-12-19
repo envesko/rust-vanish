@@ -1,0 +1,47 @@
+name: Prepare uMod patch
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '8.0.x'
+      - name: Compare with the public Vanish source
+        run: |
+          set -euo pipefail
+          curl -fsSL --proto '=https' --proto-redir '=https' --retry 2 --max-time 45 \
+            --max-filesize 524288 -o "$RUNNER_TEMP/Vanish.cs" https://umod.org/plugins/Vanish.cs
+          python3 tools/umod.py "$RUNNER_TEMP/Vanish.cs"
+      - name: Test the exact contribution file and check the diff
+        run: |
+          set -euo pipefail
+          python3 tests/check.py dist/umod/Vanish.cs
+          patch="$PWD/dist/umod/Vanish.patch"
+          (cd "$RUNNER_TEMP" && git apply --whitespace=error "$patch")
+          cmp "$RUNNER_TEMP/Vanish.cs" dist/umod/Vanish.cs
+          cd dist/umod
+          sha256sum --check SHA256SUMS
+          {
+            echo '### Vanish patch for maintainer review'
+            echo "Prepared from $GITHUB_SHA."
+            echo 'Download vanish-umod and inspect the diff. Review SUPPORT.md for [Vanish support](https://umod.org/community/vanish) and SUBMISSION.md for the full patch. Get approval before posting.'
+            echo 'The simulation passed. Verify compilation and private server results separately. Nothing was submitted.'
+            echo '```'
+            cat SHA256SUMS
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vanish-umod
+          path: dist/umod/
+          if-no-files-found: error

@@ -1,0 +1,15 @@
+# Vanish changes
+
+## 2.1.7 (Envesko)
+
+Based on [Vanish 2.1.6](https://umod.org/plugins/vanish/updates) by Whispers88.
+
+- Fix `RPC Error in RPC_RequestGift` when a hidden admin claims an Advent Calendar reward. Both `SetItemOwnership` overloads now return the original item to `GiveItem`.
+- Restore hidden admins on reconnect without adding them to Rust’s invisibility list twice or rebuilding an active Vanish component.
+- Ignore delayed snapshot callbacks after disconnect or connection replacement.
+- Keep players out of the hidden list when another plugin vetoes the transition.
+- Compare the numeric player ID without the deprecated `Get()` extension.
+
+The file name, plugin name, commands, permissions, configuration keys and data format remain compatible with 2.1.6. No migration is required.
+
+Daily claim limits still apply. Rust may have recorded a failed claim before delivering the item. This patch cannot replay a previous claim or start the separate Christmas present event.
