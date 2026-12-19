@@ -29,17 +29,19 @@ oxide.grant user <staff-id> vanish.allow
 | `vanish.allow` | Toggle visibility with `/vanish`. Use `/vanish true` to hide or `/vanish false` to reappear. |
 | `vanish.permanent` | Keep a staff member hidden. They cannot toggle themselves visible. |
 | `vanish.invviewer` | Inspect inventories with `/inv` or `/invspy` by default. |
-| `vanish.unlock` | Use locked entities while hidden when the lock hook is enabled. |
+| `vanish.unlock` | Bypass attached locks while hidden when the lock hook is enabled. This also applies to the reload shortcut on doors and storage. |
 | `vanish.damage` | Deal damage while hidden when the damage hook is enabled. |
 | `vanish.teleport` | Hold reload while placing a map marker to teleport when enabled, hidden and unmounted. |
 
-Adjust options in `oxide/config/Vanish.json`. The damage hook is off by default. Two older auto-vanish setting names mention `vanish.use`. Keep those keys unchanged. Their permission check uses `vanish.allow`.
+Adjust options in `oxide/config/Vanish.json`. The damage hook is off by default. Automatic Vanish on connect and disconnect requires `vanish.allow`. Existing settings labeled `vanish.use` still work. Newly generated files use the correct permission name.
+
+Turn off “Keep a vanished player hidden on disconnect” to clear Vanish when a staff member leaves. Permanent staff stay hidden. Automatic Vanish on connect applies separately at the next login.
 
 ## Troubleshooting
 
 - If a calendar claim fails, check the loaded version and try an account with an unclaimed day. Confirm the reward reaches the inventory.
 - If a reconnect logs a duplicate key, include the plugin and server versions, auto-vanish setting and whether the player was still loading in a [redacted report](CONTRIBUTING.md#report-a-problem).
-- To roll back, have staff reappear, restore the previous `Vanish.cs` and check its version with `oxide.plugins`. Keep the current settings and player data.
+- To roll back, have staff reappear and restore the previous `Vanish.cs`. If the settings file now uses the new labels, restore the matching `Vanish.json` backup too. Check the loaded version with `oxide.plugins`.
 
 ## Credits and license
 

@@ -102,11 +102,18 @@ namespace Oxide.Plugins
             [JsonProperty("Use CanUseLockedEntity hook (Allows vanished players with the perm vanish.unlock to bypass locks. Set to false for better performance)")]
             public bool UseCanUseLockedEntity = true;
 
-            [JsonProperty("Automatically vanish players (with the vanish.use perm) on player connect")]
+            [JsonProperty("Automatically vanish players (with the vanish.allow perm) on player connect")]
             public bool EnforceOnConnect = false;
 
-            [JsonProperty("Automatically vanish players (with the vanish.use perm) on player disconnect")]
+            [JsonProperty("Automatically vanish players (with the vanish.allow perm) on player disconnect")]
             public bool EnforceOnDisconnect = false;
+
+            // Accept 2.1.6 labels without writing duplicate settings.
+            [JsonProperty("Automatically vanish players (with the vanish.use perm) on player connect")]
+            private bool LegacyConnect { set => EnforceOnConnect = value; }
+
+            [JsonProperty("Automatically vanish players (with the vanish.use perm) on player disconnect")]
+            private bool LegacyDisconnect { set => EnforceOnDisconnect = value; }
 
             [JsonProperty("Keep a vanished player hidden on disconnect")]
             public bool HideOnDisconnect = true;
@@ -183,7 +190,9 @@ namespace Oxide.Plugins
                     throw new JsonException();
                 }
 
-                if (!config.ToDictionary().Keys.SequenceEqual(Config.ToDictionary(x => x.Key, x => x.Value).Keys))
+                // A legacy label alone does not warrant rewriting an existing file.
+                var keys = Config.Select(x => x.Key.Replace("(with the vanish.use perm)", "(with the vanish.allow perm)"));
+                if (!config.ToDictionary().Keys.SequenceEqual(keys))
                 {
                     LogWarning("Configuration appears to be outdated; updating and saving");
                     SaveConfig();
@@ -210,33 +219,41 @@ namespace Oxide.Plugins
         }
         private void InitVanishedPlayers()
         {
-            foreach (var playerid in _hiddenOffline)
+            foreach (var playerid in _hiddenOffline.ToList())
             {
                 BasePlayer player = BasePlayer.FindByID(playerid);
-                if (player == null) continue;
-
-                if (IsInvisible(player))
-                    continue;
-
-                if (!player.IsConnected)
-                {
-                    List<Connection> connections = Pool.Get<List<Connection>>();
-                    foreach (var con in Net.sv.connections)
-                    {
-                        if (con.connected && con.isAuthenticated && con.player is BasePlayer && con.player != player)
-                            connections.Add(con);
-                    }
-                    player.OnNetworkSubscribersLeave(connections);
-                    player.DisablePlayerCollider();
-                    player.syncPosition = false;
-                    player.limitNetworking = true;
-                    Pool.FreeUnmanaged(ref connections);
-                }
-                else
-                {
-                    Disappear(player);
-                }
+                if (player != null) RestorePlayer(player);
             }
+        }
+
+        private void RestorePlayer(BasePlayer player)
+        {
+            // Permissions may have changed since this ID was saved.
+            if (!HasPerm(player.UserIDString, PermVanish) && !HasPerm(player.UserIDString, PermAllow))
+            {
+                if (IsInvisible(player)) Reappear(player, force: true);
+                else _hiddenOffline.Remove(player.userID);
+                return;
+            }
+
+            if (player.IsConnected)
+            {
+                if (Disappear(player)) _hiddenOffline.Remove(player.userID);
+                return;
+            }
+
+            if (IsInvisible(player)) return;
+            List<Connection> connections = Pool.Get<List<Connection>>();
+            foreach (var con in Net.sv.connections)
+            {
+                if (con.connected && con.isAuthenticated && con.player is BasePlayer && con.player != player)
+                    connections.Add(con);
+            }
+            player.OnNetworkSubscribersLeave(connections);
+            player.DisablePlayerCollider();
+            player.syncPosition = false;
+            player.limitNetworking = true;
+            Pool.FreeUnmanaged(ref connections);
         }
         #endregion Configuration
 
@@ -324,9 +341,8 @@ namespace Oxide.Plugins
             {
                 if (hiddenPlayer == null) continue;
 
-                if (!_hiddenOffline.Contains(hiddenPlayer.userID))
-                    _hiddenOffline.Add(hiddenPlayer.userID);
-                Reappear(hiddenPlayer);
+                Reappear(hiddenPlayer, force: true);
+                _hiddenOffline.Add(hiddenPlayer.userID);
             }
 
             SaveData();
@@ -341,7 +357,7 @@ namespace Oxide.Plugins
         {
             try
             {
-                _hiddenOffline = _hiddenOfflineData.ReadObject<List<ulong>>();
+                _hiddenOffline = _hiddenOfflineData.ReadObject<List<ulong>>() ?? new List<ulong>();
             }
             catch
             {
@@ -449,7 +465,7 @@ namespace Oxide.Plugins
             }
 
             //allows you to keybind vanish command with true/false args to force vanish or reappear
-            if (args.Length > 0 && args[0] != "True" && bool.TryParse(args[0], out bool wantsVanish))
+            if (args.Length > 0 && bool.TryParse(args[0], out bool wantsVanish))
             {
                 if (wantsVanish && !IsInvisible(player))
                 {
@@ -466,18 +482,16 @@ namespace Oxide.Plugins
             else Disappear(player);
         }
 
-        private void Reappear(BasePlayer player)
+        private void Reappear(BasePlayer player, bool force = false)
         {
-            if (Interface.CallHook("OnVanishReappear", player) != null) return;
-
+            // Only mandatory cleanup can override a veto on ordinary reappearance.
+            if (!force && Interface.CallHook("OnVanishReappear", player) != null) return;
 
             if (config.AntiHack) BasePlayer.ResetAntiHack(player, AntiHack.PlayerStates, AntiHack.PlayerNoclipStates, AntiHack.PlayerSpeedhackStates, AntiHack.PlayerFlyhackStates);
 
             player.syncPosition = true;
 
-            VanishPositionUpdate vanishPositionUpdate;
-            if (player.TryGetComponent<VanishPositionUpdate>(out vanishPositionUpdate))
-                UnityEngine.Object.Destroy(vanishPositionUpdate);
+            RemovePositionUpdates(player);
 
             SimpleAIMemory.RemoveIgnorePlayer(player);
             BaseEntity.Query.Server.RemovePlayer(player); // have to remove first in case of other plugins
@@ -489,6 +503,7 @@ namespace Oxide.Plugins
             player.SendVoiceMutedByInvisibility();
 
             _hiddenPlayers.Remove(player);
+            _hiddenOffline.Remove(player.userID);
 
             player.EnablePlayerCollider();
             player.UpdateNetworkGroup();
@@ -528,13 +543,13 @@ namespace Oxide.Plugins
 
         private const string noclip = "noclip";
 
-        private void Disappear(BasePlayer player)
+        private bool Disappear(BasePlayer player)
         {
-            if (player == null) return;
+            if (player == null) return false;
             // A reconnect may retain Rust's invisibility but still need Vanish's components.
             if (_hiddenPlayers._vanishedPlayers.Contains(player) && player._limitedNetworking
-                && player.isInvisible && BasePlayer.invisPlayers.Contains(player)) return;
-            if (Interface.CallHook("OnVanishDisappear", player) != null) return;
+                && player.isInvisible && BasePlayer.invisPlayers.Contains(player)) return true;
+            if (Interface.CallHook("OnVanishDisappear", player) != null) return false;
             _hiddenPlayers.Add(player);
 
             if (config.AntiHack)
@@ -575,10 +590,7 @@ namespace Oxide.Plugins
                 BasePlayer.invisPlayers.Add(player);
             player.SendVoiceMutedByInvisibility();
 
-            VanishPositionUpdate vanishPositionUpdate;
-            if (player.TryGetComponent<VanishPositionUpdate>(out vanishPositionUpdate))
-                UnityEngine.Object.Destroy(vanishPositionUpdate);
-
+            RemovePositionUpdates(player);
             player.gameObject.AddComponent<VanishPositionUpdate>();
 
             if (_hiddenPlayers.Count == 1) SubscribeToHooks();
@@ -613,6 +625,7 @@ namespace Oxide.Plugins
             }
 
             if (config.EnableNotifications) Message(player.IPlayer, "Vanished");
+            return true;
         }
 
         private void MetabolismPause(BasePlayer player)
@@ -676,26 +689,22 @@ namespace Oxide.Plugins
             }
             if (_hiddenOffline.Contains(player.userID))
             {
-                _hiddenOffline.Remove(player.userID);
-                if (HasPerm(player.UserIDString, PermAllow))
-                {
-                    Disappear(player);
-                    return;
-                }
-                else Reappear(player);
-            }
-
-            if (HasPerm(player.UserIDString, PermVanish))
-            {
-                Disappear(player);
+                RestorePlayer(player);
                 return;
             }
 
-            if (config.EnforceOnConnect && HasPerm(player.UserIDString, PermAllow))
-            {
+            if (HasPerm(player.UserIDString, PermVanish) ||
+                (config.EnforceOnConnect && HasPerm(player.UserIDString, PermAllow)))
                 Disappear(player);
-                return;
-            }
+        }
+
+        private bool CanInteract(BasePlayer player, BaseEntity entity)
+        {
+            // The entity's own lock is independent of an attached key or code lock.
+            if (entity.IsLocked()) return false;
+            BaseLock attached = entity.GetLock();
+            return attached == null || !attached.IsLocked() ||
+                (config.UseCanUseLockedEntity && CanUseLockedEntity(player, attached) is true);
         }
 
         private object CanUseLockedEntity(BasePlayer player, BaseLock baseLock)
@@ -726,48 +735,55 @@ namespace Oxide.Plugins
 
         private void OnPlayerDisconnected(BasePlayer player, string reason)
         {
-            if (config.EnforceOnDisconnect && HasPerm(player.UserIDString, PermAllow))
+            bool allowed = HasPerm(player.UserIDString, PermAllow);
+            if (!HasPerm(player.UserIDString, PermVanish) && (!config.HideOnDisconnect || !allowed))
             {
-                Disappear(player);
+                if (_hiddenPlayers._vanishedPlayers.Contains(player) || (_hiddenOffline.Contains(player.userID) && IsInvisible(player)))
+                    Reappear(player, force: true);
+                else
+                    _hiddenOffline.Remove(player.userID);
+                return;
             }
 
-            if (!IsInvisible(player)) return;
+            if (config.EnforceOnDisconnect && allowed) Disappear(player);
+            if (!_hiddenPlayers._vanishedPlayers.Contains(player)) return;
 
-            if (!HasPerm(player.UserIDString, PermVanish) && (!HasPerm(player.UserIDString, PermAllow) && config.HideOnDisconnect))
-                Reappear(player);
-            else
+            if (config.UnderWorldOnDisconnect)
             {
-                if (config.UnderWorldOnDisconnect)
-                {
-                    float terrainY = TerrainMeta.HeightMap.GetHeight(player.transform.position);
-                    if (player.transform.position.y > terrainY)
-                        player.transform.position = new Vector3(player.transform.position.x, terrainY - 5f, player.transform.position.z);
-                }
-
-                if (!_hiddenOffline.Contains(player.userID))
-                    _hiddenOffline.Add(player.userID);
-
-                _hiddenPlayers.Remove(player);
-                VanishPositionUpdate t;
-                if (player.TryGetComponent<VanishPositionUpdate>(out t))
-                    UnityEngine.Object.Destroy(t);
+                float terrainY = TerrainMeta.HeightMap.GetHeight(player.transform.position);
+                if (player.transform.position.y > terrainY)
+                    player.transform.position = new Vector3(player.transform.position.x, terrainY - 5f, player.transform.position.z);
             }
+
+            if (!_hiddenOffline.Contains(player.userID))
+                _hiddenOffline.Add(player.userID);
+
+            _hiddenPlayers.Remove(player);
+            RemovePositionUpdates(player);
             if (_hiddenPlayers.Count == 0) UnSubscribeFromHooks();
+        }
+
+        private void RemovePositionUpdates(BasePlayer player)
+        {
+            // Destroy is deferred. An earlier removal can still be attached in this frame.
+            foreach (var update in player.GetComponents<VanishPositionUpdate>())
+            {
+                if (update == null) continue;
+                update.Retire();
+                UnityEngine.Object.Destroy(update);
+            }
         }
 
         private void OnPlayerSpectate(BasePlayer player, string spectateFilter)
         {
-            VanishPositionUpdate vanishPositionUpdate;
-            if (!player.TryGetComponent<VanishPositionUpdate>(out vanishPositionUpdate)) return;
-            UnityEngine.Object.Destroy(vanishPositionUpdate);
+            RemovePositionUpdates(player);
         }
 
         private void OnPlayerSpectateEnd(BasePlayer player, string spectateFilter)
         {
-            if (!player._limitedNetworking) return;
+            if (!player._limitedNetworking || !_hiddenPlayers._vanishedPlayers.Contains(player)) return;
 
-            VanishPositionUpdate vanishPositionUpdate;
-            if (!player.TryGetComponent<VanishPositionUpdate>(out vanishPositionUpdate))
+            if (!player.GetComponents<VanishPositionUpdate>().Any(update => update != null && update.enabled))
                 player.gameObject.AddComponent<VanishPositionUpdate>().EndSpectate();
         }
 
@@ -817,8 +833,8 @@ namespace Oxide.Plugins
         public class VanishPositionUpdate : FacepunchBehaviour
         {
             private BasePlayer player;
+            private bool retired;
             private static int Layermask = LayerMask.GetMask(LayerMask.LayerToName((int)Layer.Construction), LayerMask.LayerToName((int)Layer.Deployed), LayerMask.LayerToName((int)Layer.Vehicle_World), LayerMask.LayerToName((int)Layer.Player_Server));
-            LootableCorpse corpse;
             GameObject child;
             SphereCollider col;
             int LayerReserved1 = (int)Layer.Reserved1;
@@ -833,7 +849,7 @@ namespace Oxide.Plugins
 
             private void FixedUpdate()
             {
-                if (player == null)
+                if (retired || player == null)
                     return;
 
                 player.metabolism.timeSinceLastMetabolism = 0f; // pause metabolism
@@ -853,6 +869,7 @@ namespace Oxide.Plugins
 
                 if (entity is StorageContainer container)
                 {
+                    if (!vanish.CanInteract(player, container)) return;
                     player.inventory.loot.Clear();
                     player.inventory.loot.AddContainer(container.inventory);
                     player.inventory.loot.entitySource = RelationshipManager.ServerInstance;
@@ -881,6 +898,7 @@ namespace Oxide.Plugins
 
                 if (entity is Door door)
                 {
+                    if (!vanish.CanInteract(player, door)) return;
                     if (door.IsOpen())
                     {
                         door.SetOpen(false, true);
@@ -909,6 +927,7 @@ namespace Oxide.Plugins
 
             void OnTriggerEnter(Collider col)
             {
+                if (retired) return;
                 TriggerParent triggerParent = col.GetComponentInParent<TriggerParent>();
                 if (triggerParent != null)
                 {
@@ -955,6 +974,7 @@ namespace Oxide.Plugins
 
             void OnTriggerExit(Collider col)
             {
+                if (retired) return;
                 TriggerParent triggerParent = col.GetComponentInParent<TriggerParent>();
                 if (triggerParent != null)
                 {
@@ -1000,12 +1020,22 @@ namespace Oxide.Plugins
                 child.transform.localScale = Vector3.zero;
                 col.isTrigger = true;
 
-                InvokeRepeating("UpdatePos", 1f, 5f);
+                InvokeRepeating(UpdatePos, 1f, 5f);
             }
 
             private void OnDestroy()
             {
+                Retire();
+            }
+
+            public void Retire()
+            {
+                // Release player state before a replacement's Awake, even within one frame.
+                if (retired) return;
+                retired = true;
+                enabled = false;
                 CancelInvoke(UpdatePos);
+                CancelInvoke(RespawnCheck);
 
                 if (player != null)
                 {
@@ -1039,8 +1069,6 @@ namespace Oxide.Plugins
                     Destroy(col);
                 if (child != null)
                     Destroy(child);
-
-                GameObject.Destroy(this);
             }
 
         }

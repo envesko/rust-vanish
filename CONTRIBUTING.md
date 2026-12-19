@@ -33,14 +33,14 @@ cd ../vanish-calendar
 
 ## Run the checks
 
-Use a source checkout with Git, Python 3.10 or later, a .NET 8 or newer SDK and the .NET 8 runtime. The first simulation restores Lib.Harmony from NuGet. On Linux, substitute `python3` for `python` if needed.
+Use a source checkout with Git, Python 3.10 or later, a .NET 8 or newer SDK and the .NET 8 runtime. The first simulation restores Lib.Harmony and Newtonsoft.Json from NuGet. On Linux, substitute `python3` for `python` if needed.
 
 ```bash
 python tests/check.py
 python tools/package.py
 ```
 
-The simulation runs the plugin’s actual Harmony prefixes and connection methods with stand-in game objects. It checks both ownership overloads, gift identity, visible players, stale callbacks, permission checks and hook vetoes. Use `python tests/check.py /path/to/previous/Vanish.cs` to compare a previous copy. The package command writes the installable files and checksums to `dist/`.
+The simulation runs the plugin’s Harmony prefixes, connection handlers, commands and reload interactions with stand-in game objects. It uses the plugin’s configuration defaults unless a case overrides them. Use `python tests/check.py /path/to/previous/Vanish.cs` to compare a previous copy. The package command writes the installable files and checksums to `dist/`.
 
 For a full compile, supply local references from the same Rust and Oxide builds as the test server. Use the directory containing the matching publicized `Assembly-CSharp.dll`. Omit `--oxide` when the managed directory already includes Oxide.
 
@@ -61,6 +61,10 @@ Use two clients and a test account with `vanish.allow`. Back up the test instanc
 | Hidden reconnect | Reconnect while hidden. Check the icon, observer visibility, voice behavior and both directions of `/vanish`. Check for duplicate keys or timer errors. |
 | Loading or reconnecting | With automatic Vanish enabled, disconnect during the initial snapshot and reconnect. A previous timer must not change the new connection. |
 | No permission | A player without Vanish permissions stays visible and cannot hide. |
+| Saved state | Revoke the last Vanish grant before reloading. The player stays visible. A vetoed restore retries on a later login if the grant is still valid. |
+| Disconnect options | Turn off both automatic options and keeping staff hidden on disconnect. Regular staff return visible. Permanent staff return hidden without a reappearance sound. |
+| Door and storage locks | Confirm the reload shortcut respects attached locks. Only grant bypass with the hook enabled and `vanish.unlock`. Check unlocked objects still work. |
+| Cleanup | Check that ending spectate restores the hidden state. Unload with a reappearance veto active and verify normal visibility and interaction from both clients. |
 
 Outside the calendar event, mark the calendar checks as pending. Do not manufacture a claim or force an event to fill a test result.
 

@@ -8,8 +8,14 @@ Based on [Vanish 2.1.6](https://umod.org/plugins/vanish/updates) by Whispers88.
 - Restore hidden admins on reconnect without adding them to Rust’s invisibility list twice or rebuilding an active Vanish component.
 - Ignore delayed snapshot callbacks after disconnect or connection replacement.
 - Keep players out of the hidden list when another plugin vetoes the transition.
+- Retry a vetoed restore on a later login and check current permissions before restoring saved players.
+- Honor the disconnect setting for regular staff and avoid reappearance effects when permanent staff reconnect.
+- Clean up Vanish on unload even when another plugin blocks ordinary reappearance. Preserve a replacement component when toggling or spectating in the same frame.
+- Apply the lock hook setting and `vanish.unlock` to the reload shortcut on doors and storage.
+- Treat `/vanish True` like `/vanish true` and load a null player list as empty.
+- Show `vanish.allow` in newly generated automatic Vanish settings. Continue reading the old `vanish.use` labels.
 - Compare the numeric player ID without the deprecated `Get()` extension.
 
-The file name, plugin name, commands, permissions, configuration keys and data format remain compatible with 2.1.6. No migration is required.
+Existing 2.1.6 settings and player data work without migration. The file name, commands and permission names are unchanged.
 
 Daily claim limits still apply. Rust may have recorded a failed claim before delivering the item. This patch cannot replay a previous claim or start the separate Christmas present event.

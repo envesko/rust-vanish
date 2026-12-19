@@ -8,4 +8,8 @@ Both ownership prefixes now return the original item for a hidden player. Visibl
 
 On reconnect, Rust may already have registered the player as invisible. The change avoids adding the same player twice, ignores delayed callbacks from a previous connection and respects a veto from `OnVanishDisappear` before tracking the player. It also replaces the deprecated ID accessor with a numeric comparison.
 
-All 12 offline Harmony cases passed, including both ownership overloads, duplicate registration, snapshot timing, permissions and hook vetoes. The proposed file compiled against the December 18 Rust Linux references with Oxide 2.0.8159. Private server verification is still pending. No new commands, permission names, configuration keys or data migrations are required.
+Saved players need a current grant. A vetoed restore remains pending, permanent staff reconnect without reappearing and regular staff follow the disconnect setting. The patch also cleans up Vanish on unload, handles same-frame component replacement and applies the lock permission to reload interactions on doors and storage.
+
+The command accepts Boolean arguments in any capitalization. A null player list loads as empty. New automatic Vanish settings use the correct `vanish.allow` label and existing `vanish.use` labels still work.
+
+The offline simulation passed and the proposed file compiled against the December 18 Rust Linux references with Oxide 2.0.8159. Private server verification is still pending.
