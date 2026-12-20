@@ -17,6 +17,8 @@ Based on [Vanish 2.1.6](https://umod.org/plugins/vanish/updates) by Whispers88.
 - Honor the metabolism setting during physics updates.
 - Recheck the staff member’s connection and `vanish.invviewer` before opening another player’s inventory.
 - Save a staff member’s choice to reappear without changing anyone else’s saved restore. Authorized staff can also cancel a pending restore with `/vanish false` while already visible.
+- Write the restore list to a temporary file first so an interrupted write leaves the previous list intact.
+- Restore position syncing, collision and metabolism for players who return visible after losing access, cancelling a restore or having it vetoed.
 - Keep temporary underground moves out of world saves. Recover the original position before using the terrain fallback and respect later moves.
 - Compare the numeric player ID without the deprecated `Get()` extension.
 

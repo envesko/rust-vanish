@@ -79,6 +79,8 @@ namespace Oxide.Plugins
 
         // Signal and effect hooks check saved membership frequently. Keep the JSON array format.
         private HashSet<ulong> _hiddenOffline = new HashSet<ulong>();
+        // Vanish can still own a sleeper's disabled sync and collider after Rust clears its flags.
+        private readonly HashSet<ulong> _retainedSleepers = new HashSet<ulong>();
         private readonly Dictionary<ulong, (Vector3 original, Vector3 underground)> _sleepPositions = new Dictionary<ulong, (Vector3, Vector3)>();
         private List<string> _registeredhooks = new List<string> { "CanUseLockedEntity", "OnEntityTakeDamage", "OnPlayerViolation", "OnMapMarkerAdd" };
         private int PlayerLayermask = LayerMask.GetMask(LayerMask.LayerToName((int)Layer.Player_Server));
@@ -241,6 +243,9 @@ namespace Oxide.Plugins
             if (player.IsConnected)
             {
                 if (Disappear(player)) _hiddenOffline.Remove(player.userID);
+                // A veto keeps the retry pending. Release any leftover Vanish effects on visible players.
+                else if (!HasConcealment(player) && _retainedSleepers.Contains(player.userID))
+                    RestoreVisibility(player);
                 return;
             }
 
@@ -255,6 +260,7 @@ namespace Oxide.Plugins
             player.DisablePlayerCollider();
             player.syncPosition = false;
             player.limitNetworking = true;
+            _retainedSleepers.Add(player.userID);
             Pool.FreeUnmanaged(ref connections);
             MoveSleeperBelowTerrain(player);
         }
@@ -356,7 +362,14 @@ namespace Oxide.Plugins
                 _hiddenOffline.Add(hiddenPlayer.userID);
             }
 
-            SaveData();
+            try
+            {
+                SaveData(_hiddenOffline);
+            }
+            catch (Exception ex)
+            {
+                LogWarning($"Could not save VanishPlayers during unload. {ex.Message}");
+            }
             vanish = null;
             _registeredhooks = null;
             _EmptyDmgList = null;
@@ -380,9 +393,14 @@ namespace Oxide.Plugins
             Puts("Load Data");
         }
 
-        private void SaveData()
+        private void SaveData(HashSet<ulong> restores)
         {
-            _hiddenOfflineData.WriteObject(_hiddenOffline);
+            // Oxide truncates the destination before writing. Only replace a complete file.
+            string path = _hiddenOfflineData.Filename;
+            string pending = path + ".tmp";
+            _hiddenOfflineData.WriteObject(restores, filename: pending);
+            if (System.IO.File.Exists(path)) System.IO.File.Replace(pending, path, null);
+            else System.IO.File.Move(pending, path);
         }
 
         private void CancelSavedRestore(ulong id)
@@ -393,7 +411,7 @@ namespace Oxide.Plugins
             remaining.Remove(id);
             try
             {
-                _hiddenOfflineData.WriteObject(remaining);
+                SaveData(remaining);
                 _savedRestores = remaining;
             }
             catch (Exception ex)
@@ -510,7 +528,8 @@ namespace Oxide.Plugins
                         Reappear(player);
                     else
                     {
-                        if (_hiddenOffline.Remove(player.userID)) RestoreSleepPosition(player);
+                        if (_hiddenOffline.Remove(player.userID) && _retainedSleepers.Contains(player.userID))
+                            RestoreVisibility(player);
                         CancelSavedRestore(player.userID);
                     }
                 }
@@ -524,6 +543,7 @@ namespace Oxide.Plugins
         private void RestoreVisibility(BasePlayer player)
         {
             RestoreSleepPosition(player);
+            _retainedSleepers.Remove(player.userID);
 
             if (config.AntiHack) BasePlayer.ResetAntiHack(player, AntiHack.PlayerStates, AntiHack.PlayerNoclipStates, AntiHack.PlayerSpeedhackStates, AntiHack.PlayerFlyhackStates);
 
@@ -597,6 +617,7 @@ namespace Oxide.Plugins
                 && player.isInvisible && BasePlayer.invisPlayers.Contains(player)) return true;
             if (Interface.CallHook("OnVanishDisappear", player) != null) return false;
             _hiddenPlayers.Add(player);
+            _retainedSleepers.Remove(player.userID);
 
             if (config.AntiHack)
             {
@@ -796,6 +817,7 @@ namespace Oxide.Plugins
 
             MoveSleeperBelowTerrain(player);
             _hiddenOffline.Add(player.userID);
+            _retainedSleepers.Add(player.userID);
             _hiddenPlayers.Remove(player);
             RemovePositionUpdates(player);
             if (_hiddenPlayers.Count == 0) UnSubscribeFromHooks();
@@ -1200,7 +1222,7 @@ namespace Oxide.Plugins
 
         private bool NeedsCleanup(BasePlayer player)
         {
-            return HasConcealment(player) || _sleepPositions.ContainsKey(player.userID);
+            return HasConcealment(player) || _retainedSleepers.Contains(player.userID);
         }
 
         private static bool ShouldFilterOutput(ulong id)

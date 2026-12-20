@@ -62,8 +62,10 @@ Use two clients and a test account with `vanish.allow`. Back up the test instanc
 | Loading or reconnecting | With automatic Vanish enabled, disconnect during the initial snapshot and reconnect. A previous timer must not change the new connection. |
 | No permission | A player without Vanish permissions stays visible and cannot hide. |
 | Saved state | Revoke the last Vanish grant before reloading. The player stays visible. A vetoed restore retries on a later login if the grant is still valid. |
+| Revoked access after relocation | Enable underground relocation and above-ground recovery. Disconnect while hidden, revoke the last grant and reconnect. Verify the observer sees movement, collision works and metabolism resumes. Repeat after another plugin moves the sleeper and confirm the newer position wins. |
 | Vetoed reconnect | When Rust keeps a returning staff member hidden after a restore veto, check that a second client receives no signals or effects from them. Confirm normal output resumes when they reappear. |
 | Cancel a pending restore | With automatic Vanish off, restore one staff member and veto a second restore. Have the second player run `/vanish false`. Before unloading, copy `VanishPlayers.json` to an isolated test instance. Without the veto, only the first player should return hidden. Repeat with the second player still invisible in Rust. |
+| Restore file | Confirm cancellation and unload both replace `oxide/data/VanishPlayers.json` on the test host. Check for save warnings. A successful save leaves no `.tmp` file behind. |
 | Inventory access | Check both targeted and aimed inventory commands. Revoke `vanish.invviewer` or disconnect during the delay and confirm the inventory stays closed. |
 | Metabolism | With “Disable metabolism in vanish” off, confirm that a hidden player’s metabolism continues normally. Check the pause resumes when enabled. |
 | Disconnect options | Turn off both automatic options and keeping staff hidden on disconnect. Regular staff return visible. Permanent staff return hidden without a reappearance sound. |

@@ -40,7 +40,7 @@ members = [member(signature) for signature in (
 )]
 members.extend(line for line in code.splitlines()
                if "private " in line and any(field in line for field in
-                   (" _hiddenOffline = new ", " _savedRestores = new ", " _sleepPositions = ")))
+                   (" _hiddenOffline = new ", " _savedRestores = new ", " _sleepPositions = ", " _retainedSleepers = ")))
 # These helpers are absent when comparing the unpatched upstream plugin.
 for signature in ("private void CancelSavedRestore(", "private bool RestoreSleepPosition(", '[HarmonyPatch(typeof(BasePlayer), "Save"',
                   "private void RestorePlayer(", "private void RemovePositionUpdates(", "private bool CanInteract(",
