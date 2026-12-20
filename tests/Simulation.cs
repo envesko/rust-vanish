@@ -377,20 +377,80 @@ partial class Simulation
             Require(Interface.reappearCalls == 1 && player.isInvisible);
             Require(plugin._hiddenOffline.Contains(player.userID) && plugin.Saved == "[42]");
         });
-        Test("A failed cancellation write can be retried without restoring earlier cancellations", () =>
+        foreach (string action in new[] { "true", "toggle", "veto", "disconnect", "automatic", "keep off", "revoked" })
+        Test($"Hide again after a saved cancellation and restart without unload, action={action}", () =>
         {
             var plugin = new Simulation();
+            plugin._hiddenOfflineData.Json = "[42,43,44]";
+            plugin.LoadData();
+            var player = new BasePlayer();
+            plugin.OnPlayerConnected(player);
+            plugin.VanishCommand(player, "vanish", new[] { "false" });
+            plugin.VanishCommand(new BasePlayer { userID = 44 }, "vanish", new[] { "false" });
+            Require(plugin.Saved == "[43]");
+            if (action == "automatic") plugin.config.EnforceOnDisconnect = true;
+            else
+            {
+                Interface.veto = action == "veto";
+                plugin.VanishCommand(player, "vanish", action == "toggle" ? Array.Empty<string>() : new[] { "true" });
+                Require(player.isInvisible == !Interface.veto);
+            }
+            if (action is "disconnect" or "automatic" or "keep off" or "revoked")
+            {
+                plugin.config.HideOnDisconnect = action != "keep off";
+                plugin.authorized = action != "revoked";
+                player.IsConnected = false;
+                plugin.OnPlayerDisconnected(player, "quit");
+            }
+
+            Interface.veto = false;
+            var next = new Simulation();
+            next._hiddenOfflineData.Filename = plugin._hiddenOfflineData.Filename;
+            next.LoadData();
+            var returning = new BasePlayer();
+            next.OnPlayerConnected(returning);
+            Require(returning.isInvisible == (action is "true" or "toggle" or "disconnect" or "automatic"));
+            Require(next._hiddenOffline.SetEquals(new ulong[] { 43 }));
+        });
+        foreach (bool hidden in new[] { true, false })
+        Test($"A failed cancellation warns the caller even with notifications off, hidden={hidden}", () =>
+        {
+            var plugin = new Simulation();
+            plugin.config.EnableNotifications = false;
             plugin._hiddenOfflineData.Json = "[42,43]";
             plugin.LoadData();
             plugin.VanishCommand(new BasePlayer(), "vanish", new[] { "false" });
             var player = new BasePlayer { userID = 43 };
-            plugin.OnPlayerConnected(player);
+            if (hidden) plugin.OnPlayerConnected(player);
             plugin._hiddenOfflineData.FailWrite = true;
             plugin.VanishCommand(player, "vanish", new[] { "false" });
             Require(!player.isInvisible && plugin.Saved == "[43]");
+            Require(plugin.messages.Single() == (player, "CancelSaveFailed"));
             plugin._hiddenOfflineData.FailWrite = false;
             plugin.VanishCommand(player, "vanish", new[] { "false" });
-            Require(plugin.Saved == "[]");
+            Require(plugin.Saved == "[]" && plugin.messages.Count == 1);
+        });
+        foreach (bool disconnect in new[] { true, false })
+        Test($"A failed hide warns the caller and can be retried, disconnect={disconnect}", () =>
+        {
+            var plugin = new Simulation();
+            plugin._hiddenOfflineData.Json = "[42,43]";
+            plugin.LoadData();
+            var player = new BasePlayer();
+            plugin.VanishCommand(player, "vanish", new[] { "false" });
+            plugin._hiddenOfflineData.FailWrite = true;
+            plugin.VanishCommand(player, "vanish", new[] { "true" });
+            Require(player.isInvisible && plugin.Saved == "[43]");
+            Require(plugin.messages.Single() == (player, "HideSaveFailed"));
+            plugin._hiddenOfflineData.FailWrite = false;
+            if (disconnect)
+            {
+                player.IsConnected = false;
+                plugin.OnPlayerDisconnected(player, "quit");
+            }
+            else plugin.VanishCommand(player, "vanish", new[] { "true" });
+            Require(JsonConvert.DeserializeObject<HashSet<ulong>>(plugin.Saved).SetEquals(new ulong[] { 42, 43 }));
+            Require(player.Updates == 1);
         });
         foreach (bool unloading in new[] { false, true })
         Test($"An interrupted restore write leaves the previous file readable, unloading={unloading}", () =>
@@ -722,7 +782,8 @@ partial class Simulation
     };
     void SubscribeToHooks() {}
     void UnSubscribeFromHooks() {}
-    void Message(object p, string msg, params object[] args) {}
+    readonly List<(object recipient, string key)> messages = new();
+    void Message(object p, string msg, params object[] args) => messages.Add((p, msg));
     void MetabolismPause(BasePlayer p) => p.MetabolismPaused = true;
     void RestartMetabolism(BasePlayer p) => p.MetabolismPaused = false;
     void SendEffect(BasePlayer p, string effect) {}

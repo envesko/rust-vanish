@@ -47,6 +47,7 @@ Underground relocation is optional. Vanish keeps the original position in world 
 
 ## Troubleshooting
 
+- If Vanish warns that your visibility could change on restart, ask the server owner to check the `VanishPlayers` save error. After the repair, retry `/vanish false` to stay visible or `/vanish true` to stay hidden. The warning appears even when chat notifications are off.
 - If a calendar claim fails, check the loaded version and try an account with an unclaimed day. Confirm the reward reaches the inventory.
 - If a reconnect logs a duplicate key, include the plugin and server versions, auto-vanish setting and whether the player was still loading in a [redacted report](CONTRIBUTING.md#report-a-problem).
 - To roll back, follow the [staff visibility steps](#before-an-upgrade-or-rollback) and restore the previous `Vanish.cs`. If the settings file now uses the new labels, restore the matching `Vanish.json` backup too. Check the loaded version with `oxide.plugins`.

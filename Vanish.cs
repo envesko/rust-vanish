@@ -275,6 +275,8 @@ namespace Oxide.Plugins
                 ["VanishCommand"] = "vanish",
                 ["Vanished"] = "Vanish: <color=orange> Enabled </color>",
                 ["Reappear"] = "Vanish: <color=orange> Disabled </color>",
+                ["CancelSaveFailed"] = "You are visible now, but a restart could hide you again. Ask the server owner to fix the save error, then retry /vanish false.",
+                ["HideSaveFailed"] = "You are hidden now, but a restart could reveal you. Ask the server owner to fix the save error, then retry /vanish true.",
                 ["NoPerms"] = "You do not have permission to do this",
                 ["PermanentVanish"] = "You are in a permanent vanish mode",
                 ["NoPlayers"] = "No players found using id: {0}"
@@ -376,6 +378,7 @@ namespace Oxide.Plugins
         }
 
         private DynamicConfigFile _hiddenOfflineData;
+        private HashSet<ulong> _initialRestores = new HashSet<ulong>();
         private HashSet<ulong> _savedRestores = new HashSet<ulong>();
 
         private void LoadData()
@@ -388,8 +391,9 @@ namespace Oxide.Plugins
             {
                 _hiddenOffline = new HashSet<ulong>();
             }
-            // Successful restores leave the pending set but still belong in the restart file.
-            _savedRestores = new HashSet<ulong>(_hiddenOffline);
+            // Keep the original membership even after a cancellation. Only unload adds new staff.
+            _initialRestores = new HashSet<ulong>(_hiddenOffline);
+            _savedRestores = _initialRestores;
             Puts("Load Data");
         }
 
@@ -403,20 +407,25 @@ namespace Oxide.Plugins
             else System.IO.File.Move(pending, path);
         }
 
-        private void CancelSavedRestore(ulong id)
+        private bool UpdateSavedRestore(BasePlayer player, bool restore)
         {
-            if (!_savedRestores.Contains(id)) return;
+            ulong id = player.userID;
+            if (!_initialRestores.Contains(id) || _savedRestores.Contains(id) == restore) return true;
 
-            var remaining = new HashSet<ulong>(_savedRestores);
-            remaining.Remove(id);
+            var updated = new HashSet<ulong>(_savedRestores);
+            if (restore) updated.Add(id);
+            else updated.Remove(id);
             try
             {
-                SaveData(remaining);
-                _savedRestores = remaining;
+                SaveData(updated);
+                _savedRestores = updated;
+                return true;
             }
             catch (Exception ex)
             {
-                LogWarning($"Could not update VanishPlayers. Retry /vanish false after fixing the save error. {ex.Message}");
+                LogWarning($"Could not update VanishPlayers. {ex.Message}");
+                if (player.IsConnected) Message(player.IPlayer, restore ? "HideSaveFailed" : "CancelSaveFailed");
+                return false;
             }
         }
 
@@ -518,11 +527,12 @@ namespace Oxide.Plugins
             //allows you to keybind vanish command with true/false args to force vanish or reappear
             if (args.Length > 0 && bool.TryParse(args[0], out bool wantsVanish))
             {
-                if (wantsVanish && !IsInvisible(player))
+                if (wantsVanish)
                 {
-                    Disappear(player);
+                    if (!IsInvisible(player)) Disappear(player);
+                    else if (_hiddenPlayers._vanishedPlayers.Contains(player)) UpdateSavedRestore(player, restore: true);
                 }
-                else if (!wantsVanish)
+                else
                 {
                     if (IsInvisible(player) || (_hiddenOffline.Contains(player.userID) && player.isInvisible))
                         Reappear(player);
@@ -530,7 +540,7 @@ namespace Oxide.Plugins
                     {
                         if (_hiddenOffline.Remove(player.userID) && _retainedSleepers.Contains(player.userID))
                             RestoreVisibility(player);
-                        CancelSavedRestore(player.userID);
+                        UpdateSavedRestore(player, restore: false);
                     }
                 }
                 return;
@@ -580,7 +590,7 @@ namespace Oxide.Plugins
 
             _hiddenOffline.Remove(player.userID);
             RestoreVisibility(player);
-            if (!force) CancelSavedRestore(player.userID);
+            bool saved = force || UpdateSavedRestore(player, restore: false);
             if (!player.IsConnected) return;
 
             if (config.EnableSound)
@@ -604,7 +614,7 @@ namespace Oxide.Plugins
 
             if (config.NoClipOnVanish && player.IsFlying) player.SendConsoleCommand(noclip);
 
-            if (config.EnableNotifications) Message(player.IPlayer, "Reappear");
+            if (saved && config.EnableNotifications) Message(player.IPlayer, "Reappear");
         }
 
         private const string noclip = "noclip";
@@ -691,7 +701,8 @@ namespace Oxide.Plugins
                 player.SendConsoleCommand("debug.setinvis_ui false"); //for first login
             }
 
-            if (config.EnableNotifications) Message(player.IPlayer, "Vanished");
+            bool saved = !player.IsConnected || UpdateSavedRestore(player, restore: true);
+            if (saved && config.EnableNotifications) Message(player.IPlayer, "Vanished");
             return true;
         }
 
@@ -809,6 +820,7 @@ namespace Oxide.Plugins
                     Reappear(player, force: true);
                 else
                     _hiddenOffline.Remove(player.userID);
+                UpdateSavedRestore(player, restore: false);
                 return;
             }
 
@@ -817,6 +829,7 @@ namespace Oxide.Plugins
 
             MoveSleeperBelowTerrain(player);
             _hiddenOffline.Add(player.userID);
+            UpdateSavedRestore(player, restore: true);
             _retainedSleepers.Add(player.userID);
             _hiddenPlayers.Remove(player);
             RemovePositionUpdates(player);
