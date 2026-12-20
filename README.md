@@ -37,10 +37,12 @@ Adjust options in `oxide/config/Vanish.json`. The damage hook is off by default.
 
 Turn off “Keep a vanished player hidden on disconnect” to clear Vanish when a staff member leaves. Permanent staff stay hidden. Automatic Vanish on connect applies separately at the next login.
 
+Underground relocation is optional. Vanish keeps the original position in world saves and skips relocation for mounted or parented players. If the world save patch is unavailable, Vanish logs a warning and leaves the sleeper in place.
+
 ## Before an upgrade or rollback
 
 1. Record each affected staff member’s grants. For permanent staff, temporarily remove `vanish.permanent`, including any inherited grant, and make sure they have `vanish.allow`.
-2. Have staff run `/vanish false`. Confirm visibility from a second client. If another plugin blocks reappearance, resolve that first.
+2. Have staff run `/vanish false` even if they already appear visible. This cancels a pending restore. Confirm visibility from a second client. If another plugin blocks reappearance, resolve that first.
 3. After the replacement loads, restore the original grants and group memberships. Remove any temporary access and verify each staff member’s visibility.
 
 ## Troubleshooting

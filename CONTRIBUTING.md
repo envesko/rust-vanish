@@ -63,10 +63,14 @@ Use two clients and a test account with `vanish.allow`. Back up the test instanc
 | No permission | A player without Vanish permissions stays visible and cannot hide. |
 | Saved state | Revoke the last Vanish grant before reloading. The player stays visible. A vetoed restore retries on a later login if the grant is still valid. |
 | Vetoed reconnect | When Rust keeps a returning staff member hidden after a restore veto, check that a second client receives no signals or effects from them. Confirm normal output resumes when they reappear. |
+| Cancel a pending restore | With automatic Vanish off, veto a restore for a visible player, run `/vanish false` and clear the veto. Verify they remain visible after reload. |
+| Inventory access | Check both targeted and aimed inventory commands. Revoke `vanish.invviewer` or disconnect during the delay and confirm the inventory stays closed. |
+| Metabolism | With “Disable metabolism in vanish” off, confirm that a hidden player’s metabolism continues normally. Check the pause resumes when enabled. |
 | Disconnect options | Turn off both automatic options and keeping staff hidden on disconnect. Regular staff return visible. Permanent staff return hidden without a reappearance sound. |
 | Door and storage locks | Confirm the reload shortcut respects attached locks. Only grant bypass with the hook enabled and `vanish.unlock`. Check unlocked objects still work. |
 | Cleanup | Check that ending spectate restores the hidden state. Unload with a reappearance veto active and verify normal visibility and interaction from both clients. |
 | Sleeping staff | Disconnect while hidden, then unload Vanish. Verify the sleeper is visible and interactive. Reload and confirm only eligible sleepers hide again. Repeat with underground relocation enabled. |
+| World save | With underground relocation enabled, disconnect above terrain and save on an isolated server. Load a copy of that save without Vanish and verify the original sleeper position. Check that a subsequent move made by another plugin takes precedence on reconnect. |
 
 Outside the calendar event, mark the calendar checks as pending. Do not manufacture a claim or force an event to fill a test result.
 

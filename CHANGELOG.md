@@ -14,6 +14,10 @@ Based on [Vanish 2.1.6](https://umod.org/plugins/vanish/updates) by Whispers88.
 - Apply the lock hook setting and `vanish.unlock` to the reload shortcut on doors and storage.
 - Treat `/vanish True` like `/vanish true` and load a null player list as empty.
 - Show `vanish.allow` in newly generated automatic Vanish settings. Continue reading the old `vanish.use` labels.
+- Honor the metabolism setting during physics updates.
+- Recheck the staff member’s connection and `vanish.invviewer` before opening another player’s inventory.
+- Cancel a pending restore when an authorized staff member who is already visible runs `/vanish false`.
+- Keep temporary underground moves out of world saves. Recover the original position before using the terrain fallback and respect later moves.
 - Compare the numeric player ID without the deprecated `Get()` extension.
 
 Existing 2.1.6 settings and player data work without migration. The file name, commands and permission names are unchanged.

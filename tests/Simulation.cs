@@ -11,7 +11,8 @@ partial class Simulation
 
     static int Main()
     {
-        new Harmony("envesko.vanish.simulation").PatchAll();
+        var harmony = new Harmony("envesko.vanish.simulation");
+        harmony.PatchAll();
         int failures = 0;
         void Test(string name, Action run)
         {
@@ -280,6 +281,114 @@ partial class Simulation
             plugin.Unload();
             Require(!player.isInvisible && plugin.Saved == "[42]");
         });
+        foreach (bool enabled in new[] { false, true })
+        Test($"Physics updates honor the metabolism option, enabled={enabled}", () =>
+        {
+            var plugin = new Simulation();
+            plugin.config.Metabolism = enabled;
+            var player = new BasePlayer();
+            plugin.Disappear(player);
+            player.timeSinceLastMetabolism = 13;
+            player.GetComponents<VanishPositionUpdate>().Single().Reload(null);
+            Require(player.timeSinceLastMetabolism == (enabled ? 0 : 13));
+        });
+        foreach (bool direct in new[] { false, true })
+        foreach (string change in new[] { "none", "revoked", "disconnected", "replaced" })
+        Test($"Delayed inventory check, direct={direct}, change={change}", () =>
+        {
+            var plugin = new Simulation { inspect = true };
+            var target = BasePlayer.Found = new BasePlayer { userID = 100 };
+            var player = new BasePlayer { Target = target };
+            plugin.InventoryViewerCMD(player, "inv", direct ? new[] { "100" } : Array.Empty<string>());
+            Require(plugin.timer.pending != null && !player.PanelOpened);
+            if (change == "revoked") plugin.inspect = false;
+            if (change == "disconnected") player.IsConnected = false;
+            if (change == "replaced") player.Connection = new Connection();
+            plugin.timer.pending();
+            Require(player.PanelOpened == (change == "none"));
+            Require(player.inventory.loot.Container == (change == "none" ? target.inventory.containerBelt : null));
+        });
+        foreach (bool allowed in new[] { true, false })
+        Test($"Explicit visible state cancels a vetoed restore only when authorized, allowed={allowed}", () =>
+        {
+            var plugin = new Simulation();
+            var player = BasePlayer.Found = new BasePlayer();
+            plugin._hiddenOffline.Add(player.userID);
+            Interface.veto = true;
+            plugin.OnPlayerConnected(player);
+            Require(!player.isInvisible && plugin._hiddenOffline.Contains(player.userID));
+            plugin.authorized = allowed;
+            plugin.VanishCommand(player, "vanish", new[] { "false" });
+            Require(Interface.reappearCalls == 0);
+            plugin.Unload();
+            var replacement = new Simulation();
+            replacement._hiddenOfflineData.Json = plugin.Saved;
+            replacement.LoadData();
+            Interface.veto = false;
+            replacement.InitVanishedPlayers();
+            Require(player.isInvisible == !allowed);
+        });
+        Test("A relocation record cannot veto cancellation for a visible player", () =>
+        {
+            var plugin = new Simulation();
+            plugin.config.UnderWorldOnDisconnect = true;
+            plugin.config.AboveWorldOnConnect = false;
+            var player = new BasePlayer { position = new Vector3(8, 14, 10) };
+            plugin.Disappear(player);
+            player.IsConnected = false;
+            plugin.OnPlayerDisconnected(player, "quit");
+            player.isInvisible = player.limitNetworking = false;
+            player.IsConnected = true;
+            var newer = player.position = new Vector3(2, 3, 4);
+            Interface.veto = true;
+            plugin.OnPlayerConnected(player);
+            plugin.VanishCommand(player, "vanish", new[] { "false" });
+            Require(Interface.reappearCalls == 0 && player.position == newer && plugin._hiddenOffline.Count == 0);
+        });
+        foreach (bool moved in new[] { false, true })
+        Test($"Reconnect reconciles relocation before terrain fallback, moved again={moved}", () =>
+        {
+            var plugin = new Simulation();
+            plugin.config.UnderWorldOnDisconnect = true;
+            var original = new Vector3(8, 14, 10);
+            var player = new BasePlayer { position = original };
+            plugin.Disappear(player);
+            player.IsConnected = false;
+            plugin.OnPlayerDisconnected(player, "quit");
+            var newer = new Vector3(3, -4, 5);
+            if (moved) player.position = newer;
+            plugin.authorized = false;
+            player.IsConnected = true;
+            plugin.OnPlayerConnected(player);
+            Require(player.position == (moved ? newer : original));
+        });
+        Test("Only world saves substitute the original sleeper position", () =>
+        {
+            var plugin = new Simulation();
+            plugin.config.UnderWorldOnDisconnect = true;
+            var original = new Vector3(8, 14, 10);
+            var player = new BasePlayer { position = original };
+            plugin.Disappear(player);
+            player.IsConnected = false;
+            plugin.OnPlayerDisconnected(player, "quit");
+            var underground = player.position;
+            Require(underground.y < 0);
+            Require(player.SavedPosition(false, false) == underground);
+            Require(player.SavedPosition(true, true) == underground);
+            Require(player.SavedPosition(true, false) == original && player.position == underground);
+            player.position = new Vector3(3, -4, 5);
+            Require(player.SavedPosition(true, false) == player.position);
+        });
+        Test("Parent-relative sleeper coordinates are left alone", () =>
+        {
+            var plugin = new Simulation();
+            plugin.config.UnderWorldOnDisconnect = true;
+            var player = new BasePlayer { Parent = new BaseEntity(), position = new Vector3(1, 2, 3) };
+            plugin.Disappear(player);
+            player.IsConnected = false;
+            plugin.OnPlayerDisconnected(player, "quit");
+            Require(player.position.y == 2);
+        });
         Test("Null saved data initializes an empty list", () =>
         {
             var plugin = new Simulation();
@@ -355,6 +464,17 @@ partial class Simulation
             Require(!_hiddenPlayers.IsHidden(player.userID) && !player.isInvisible);
         });
         TestInteractions(Test);
+        Test("A missing disk patch disables underground relocation", () =>
+        {
+            harmony.Unpatch(AccessTools.DeclaredMethod(typeof(BasePlayer), "Save"), HarmonyPatchType.Postfix, harmony.Id);
+            var plugin = new Simulation();
+            plugin.config.UnderWorldOnDisconnect = true;
+            var player = new BasePlayer { position = new Vector3(1, 2, 3) };
+            plugin.Disappear(player);
+            player.IsConnected = false;
+            plugin.OnPlayerDisconnected(player, "quit");
+            Require(player.position.y == 2 && player.limitNetworking);
+        });
         return failures;
     }
 
@@ -387,8 +507,31 @@ partial class Simulation
         public bool Contains(BasePlayer p) => ContainsKey(p);
     }
     public interface IPlayer { object Object { get; } }
+    public class BaseNetworkable
+    {
+        public class EntityPosition { public Vector3 pos; }
+        public class Entity { public EntityPosition baseEntity = new(); public object parent; }
+        public struct SaveInfo { public bool forDisk, forTransfer; public Entity msg; }
+    }
     public partial class BasePlayer : BaseEntity, IPlayer
     {
+        public static IEnumerable<BasePlayer> allPlayerList => new[] { Found };
+        public string displayName = "player";
+        public BaseEntity Parent;
+        public BaseEntity GetParentEntity() => Parent;
+        public void InvalidateSaveCache() {}
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        public void Save(BaseNetworkable.SaveInfo info)
+        {
+            info.msg.baseEntity.pos = position;
+            info.msg.parent = Parent;
+        }
+        public Vector3 SavedPosition(bool disk, bool transfer)
+        {
+            var info = new BaseNetworkable.SaveInfo { forDisk = disk, forTransfer = transfer, msg = new() };
+            Save(info);
+            return info.msg.baseEntity.pos;
+        }
         public static BasePlayer Found;
         public static BasePlayer FindByID(ulong id) => Found?.userID == id && Found.IsConnected ? Found : null;
         public static BasePlayer FindAwakeOrSleepingByID(ulong id) => Found?.userID == id ? Found : null;
@@ -446,15 +589,17 @@ partial class Simulation
     string Saved;
     void SaveData() => Saved = JsonConvert.SerializeObject(_hiddenOffline);
     void Puts(string msg) {}
+    void LogWarning(string msg) {}
     bool IsInvisible(BasePlayer player) => player._limitedNetworking;
-    bool authorized = true, permanent, unlock;
+    const int PlayerLayermask = 1;
+    bool authorized = true, permanent, unlock, inspect;
     bool HasPerm(string id, string perm) => perm switch
     {
-        PermAllow => authorized, PermVanish => permanent, PermUnlock => unlock, _ => false
+        PermAllow => authorized, PermVanish => permanent, PermUnlock => unlock, PermInvView => inspect, _ => false
     };
     void SubscribeToHooks() {}
     void UnSubscribeFromHooks() {}
-    void Message(object p, string msg) {}
+    void Message(object p, string msg, params object[] args) {}
     void MetabolismPause(BasePlayer p) {}
     void RestartMetabolism(BasePlayer p) {}
     void SendEffect(BasePlayer p, string effect) {}
