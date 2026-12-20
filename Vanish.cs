@@ -79,6 +79,8 @@ namespace Oxide.Plugins
 
         // Signal and effect hooks check saved membership frequently. Keep the JSON array format.
         private HashSet<ulong> _hiddenOffline = new HashSet<ulong>();
+        // Vanish can still own a sleeper's disabled sync and collider after Rust clears its flags.
+        private readonly HashSet<ulong> _retainedSleepers = new HashSet<ulong>();
         private readonly Dictionary<ulong, (Vector3 original, Vector3 underground)> _sleepPositions = new Dictionary<ulong, (Vector3, Vector3)>();
         private List<string> _registeredhooks = new List<string> { "CanUseLockedEntity", "OnEntityTakeDamage", "OnPlayerViolation", "OnMapMarkerAdd" };
         private int PlayerLayermask = LayerMask.GetMask(LayerMask.LayerToName((int)Layer.Player_Server));
@@ -241,6 +243,9 @@ namespace Oxide.Plugins
             if (player.IsConnected)
             {
                 if (Disappear(player)) _hiddenOffline.Remove(player.userID);
+                // A veto keeps the retry pending. Release any leftover Vanish effects on visible players.
+                else if (!HasConcealment(player) && _retainedSleepers.Contains(player.userID))
+                    RestoreVisibility(player);
                 return;
             }
 
@@ -255,6 +260,7 @@ namespace Oxide.Plugins
             player.DisablePlayerCollider();
             player.syncPosition = false;
             player.limitNetworking = true;
+            _retainedSleepers.Add(player.userID);
             Pool.FreeUnmanaged(ref connections);
             MoveSleeperBelowTerrain(player);
         }
@@ -269,6 +275,8 @@ namespace Oxide.Plugins
                 ["VanishCommand"] = "vanish",
                 ["Vanished"] = "Vanish: <color=orange> Enabled </color>",
                 ["Reappear"] = "Vanish: <color=orange> Disabled </color>",
+                ["CancelSaveFailed"] = "You are visible now, but a restart could hide you again. Ask the server owner to fix the save error, then retry /vanish false.",
+                ["HideSaveFailed"] = "You are hidden now, but a restart could reveal you. Ask the server owner to fix the save error, then retry /vanish true.",
                 ["NoPerms"] = "You do not have permission to do this",
                 ["PermanentVanish"] = "You are in a permanent vanish mode",
                 ["NoPlayers"] = "No players found using id: {0}"
@@ -356,13 +364,22 @@ namespace Oxide.Plugins
                 _hiddenOffline.Add(hiddenPlayer.userID);
             }
 
-            SaveData();
+            try
+            {
+                SaveData(_hiddenOffline);
+            }
+            catch (Exception ex)
+            {
+                LogWarning($"Could not save VanishPlayers during unload. {ex.Message}");
+            }
             vanish = null;
             _registeredhooks = null;
             _EmptyDmgList = null;
         }
 
         private DynamicConfigFile _hiddenOfflineData;
+        private HashSet<ulong> _initialRestores = new HashSet<ulong>();
+        private HashSet<ulong> _savedRestores = new HashSet<ulong>();
 
         private void LoadData()
         {
@@ -374,12 +391,42 @@ namespace Oxide.Plugins
             {
                 _hiddenOffline = new HashSet<ulong>();
             }
+            // Keep the original membership even after a cancellation. Only unload adds new staff.
+            _initialRestores = new HashSet<ulong>(_hiddenOffline);
+            _savedRestores = _initialRestores;
             Puts("Load Data");
         }
 
-        private void SaveData()
+        private void SaveData(HashSet<ulong> restores)
         {
-            _hiddenOfflineData.WriteObject(_hiddenOffline);
+            // Oxide truncates the destination before writing. Only replace a complete file.
+            string path = _hiddenOfflineData.Filename;
+            string pending = path + ".tmp";
+            _hiddenOfflineData.WriteObject(restores, filename: pending);
+            if (System.IO.File.Exists(path)) System.IO.File.Replace(pending, path, null);
+            else System.IO.File.Move(pending, path);
+        }
+
+        private bool UpdateSavedRestore(BasePlayer player, bool restore)
+        {
+            ulong id = player.userID;
+            if (!_initialRestores.Contains(id) || _savedRestores.Contains(id) == restore) return true;
+
+            var updated = new HashSet<ulong>(_savedRestores);
+            if (restore) updated.Add(id);
+            else updated.Remove(id);
+            try
+            {
+                SaveData(updated);
+                _savedRestores = updated;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                LogWarning($"Could not update VanishPlayers. {ex.Message}");
+                if (player.IsConnected) Message(player.IPlayer, restore ? "HideSaveFailed" : "CancelSaveFailed");
+                return false;
+            }
         }
 
         #endregion Initialization
@@ -403,6 +450,7 @@ namespace Oxide.Plugins
                 if (config.EnableNotifications) Message(player.IPlayer, "NoPerms");
                 return;
             }
+            var connection = player.Connection;
             if (args.Length < 1)
             {
                 RaycastHit raycastHit;
@@ -417,7 +465,7 @@ namespace Oxide.Plugins
                     return;
                 }
 
-                timer.Once(0.3f, () => { StartLootingPlayer(player, entity); });
+                timer.Once(0.3f, () => StartLootingPlayer(player, entity, connection));
                 return;
 
             }
@@ -443,12 +491,13 @@ namespace Oxide.Plugins
                 return;
             }
 
-            timer.Once(0.3f, () => { StartLootingPlayer(player, foundplayer); });
+            timer.Once(0.3f, () => StartLootingPlayer(player, foundplayer, connection));
         }
 
-        private void StartLootingPlayer(BasePlayer player, BasePlayer foundplayer)
+        private void StartLootingPlayer(BasePlayer player, BasePlayer foundplayer, Connection connection)
         {
-            if (player == null || foundplayer == null)
+            if (player == null || foundplayer == null || !player.IsConnected || connection == null ||
+                player.Connection != connection || !HasPerm(player.UserIDString, PermInvView))
                 return;
             player.inventory.loot.AddContainer(foundplayer.inventory.containerMain);
             player.inventory.loot.AddContainer(foundplayer.inventory.containerWear);
@@ -478,13 +527,21 @@ namespace Oxide.Plugins
             //allows you to keybind vanish command with true/false args to force vanish or reappear
             if (args.Length > 0 && bool.TryParse(args[0], out bool wantsVanish))
             {
-                if (wantsVanish && !IsInvisible(player))
+                if (wantsVanish)
                 {
-                    Disappear(player);
+                    if (!IsInvisible(player)) Disappear(player);
+                    else if (_hiddenPlayers._vanishedPlayers.Contains(player)) UpdateSavedRestore(player, restore: true);
                 }
-                else if (!wantsVanish && IsInvisible(player))
+                else
                 {
-                    Reappear(player);
+                    if (IsInvisible(player) || (_hiddenOffline.Contains(player.userID) && player.isInvisible))
+                        Reappear(player);
+                    else
+                    {
+                        if (_hiddenOffline.Remove(player.userID) && _retainedSleepers.Contains(player.userID))
+                            RestoreVisibility(player);
+                        UpdateSavedRestore(player, restore: false);
+                    }
                 }
                 return;
             }
@@ -495,12 +552,8 @@ namespace Oxide.Plugins
 
         private void RestoreVisibility(BasePlayer player)
         {
-            if (_sleepPositions.TryGetValue(player.userID, out var move))
-            {
-                if (player.transform.position == move.underground)
-                    player.transform.position = move.original;
-                _sleepPositions.Remove(player.userID);
-            }
+            RestoreSleepPosition(player);
+            _retainedSleepers.Remove(player.userID);
 
             if (config.AntiHack) BasePlayer.ResetAntiHack(player, AntiHack.PlayerStates, AntiHack.PlayerNoclipStates, AntiHack.PlayerSpeedhackStates, AntiHack.PlayerFlyhackStates);
 
@@ -537,6 +590,7 @@ namespace Oxide.Plugins
 
             _hiddenOffline.Remove(player.userID);
             RestoreVisibility(player);
+            bool saved = force || UpdateSavedRestore(player, restore: false);
             if (!player.IsConnected) return;
 
             if (config.EnableSound)
@@ -560,7 +614,7 @@ namespace Oxide.Plugins
 
             if (config.NoClipOnVanish && player.IsFlying) player.SendConsoleCommand(noclip);
 
-            if (config.EnableNotifications) Message(player.IPlayer, "Reappear");
+            if (saved && config.EnableNotifications) Message(player.IPlayer, "Reappear");
         }
 
         private const string noclip = "noclip";
@@ -573,6 +627,7 @@ namespace Oxide.Plugins
                 && player.isInvisible && BasePlayer.invisPlayers.Contains(player)) return true;
             if (Interface.CallHook("OnVanishDisappear", player) != null) return false;
             _hiddenPlayers.Add(player);
+            _retainedSleepers.Remove(player.userID);
 
             if (config.AntiHack)
             {
@@ -646,7 +701,8 @@ namespace Oxide.Plugins
                 player.SendConsoleCommand("debug.setinvis_ui false"); //for first login
             }
 
-            if (config.EnableNotifications) Message(player.IPlayer, "Vanished");
+            bool saved = !player.IsConnected || UpdateSavedRestore(player, restore: true);
+            if (saved && config.EnableNotifications) Message(player.IPlayer, "Vanished");
             return true;
         }
 
@@ -703,7 +759,7 @@ namespace Oxide.Plugins
                 });
                 return;
             }
-            if (config.AboveWorldOnConnect && player._limitedNetworking)
+            if (config.AboveWorldOnConnect && !RestoreSleepPosition(player) && player._limitedNetworking)
             {
                 float terrainY = TerrainMeta.HeightMap.GetHeight(player.transform.position);
                 if (player.transform.position.y < terrainY)
@@ -764,6 +820,7 @@ namespace Oxide.Plugins
                     Reappear(player, force: true);
                 else
                     _hiddenOffline.Remove(player.userID);
+                UpdateSavedRestore(player, restore: false);
                 return;
             }
 
@@ -772,6 +829,8 @@ namespace Oxide.Plugins
 
             MoveSleeperBelowTerrain(player);
             _hiddenOffline.Add(player.userID);
+            UpdateSavedRestore(player, restore: true);
+            _retainedSleepers.Add(player.userID);
             _hiddenPlayers.Remove(player);
             RemovePositionUpdates(player);
             if (_hiddenPlayers.Count == 0) UnSubscribeFromHooks();
@@ -779,14 +838,36 @@ namespace Oxide.Plugins
 
         private void MoveSleeperBelowTerrain(BasePlayer player)
         {
-            if (!config.UnderWorldOnDisconnect) return;
+            if (!config.UnderWorldOnDisconnect || player.isMounted || player.GetParentEntity() != null) return;
             var original = player.transform.position;
             float terrainY = TerrainMeta.HeightMap.GetHeight(original);
             if (original.y <= terrainY) return;
 
+            // Oxide can load the plugin even if an individual Harmony patch fails.
+            var save = AccessTools.DeclaredMethod(typeof(BasePlayer), "Save", new[] { typeof(BaseNetworkable.SaveInfo) });
+            if (save == null || HarmonyLib.Harmony.GetPatchInfo(save)?.Postfixes.Any(
+                patch => patch.PatchMethod.DeclaringType == typeof(BasePlayer_Save_Patch)) != true)
+            {
+                LogWarning("Skipping underground relocation because the Vanish world save patch is unavailable.");
+                return;
+            }
+
             var underground = new Vector3(original.x, terrainY - 5f, original.z);
             _sleepPositions[player.userID] = (original, underground);
             player.transform.position = underground;
+            player.InvalidateSaveCache();
+        }
+
+        private bool RestoreSleepPosition(BasePlayer player)
+        {
+            if (!_sleepPositions.TryGetValue(player.userID, out var move)) return false;
+
+            // A later move takes priority over both our recorded position and the terrain fallback.
+            if (player.transform.position == move.underground)
+                player.transform.position = move.original;
+            _sleepPositions.Remove(player.userID);
+            player.InvalidateSaveCache();
+            return true;
         }
 
         private void RemovePositionUpdates(BasePlayer player)
@@ -878,7 +959,8 @@ namespace Oxide.Plugins
                 if (retired || player == null)
                     return;
 
-                player.metabolism.timeSinceLastMetabolism = 0f; // pause metabolism
+                if (vanish.config.Metabolism)
+                    player.metabolism.timeSinceLastMetabolism = 0f;
 
                 if (!player.serverInput.IsDown(_reload) || !player.serverInput.WasDown(_reload))
                     return;
@@ -1153,7 +1235,7 @@ namespace Oxide.Plugins
 
         private bool NeedsCleanup(BasePlayer player)
         {
-            return HasConcealment(player) || _sleepPositions.ContainsKey(player.userID);
+            return HasConcealment(player) || _retainedSleepers.Contains(player.userID);
         }
 
         private static bool ShouldFilterOutput(ulong id)
@@ -1191,6 +1273,22 @@ namespace Oxide.Plugins
         #endregion
 
         #region Harmony
+
+        // Keep the temporary underground position out of world saves, including after a crash.
+        [HarmonyPatch(typeof(BasePlayer), "Save", typeof(BaseNetworkable.SaveInfo)), AutoPatch]
+        private static class BasePlayer_Save_Patch
+        {
+            [HarmonyPostfix]
+            private static void Postfix(BasePlayer __instance, BaseNetworkable.SaveInfo info)
+            {
+                if (!info.forDisk || info.forTransfer || info.msg?.baseEntity == null || info.msg.parent != null || vanish == null)
+                    return;
+
+                if (vanish._sleepPositions.TryGetValue(__instance.userID, out var move) &&
+                    info.msg.baseEntity.pos == move.underground)
+                    info.msg.baseEntity.pos = move.original;
+            }
+        }
 
         [HarmonyPatch(typeof(BaseNetworkable), "GetConnectionsWithin", typeof(Vector3), typeof(float), typeof(bool)), AutoPatch]
         private static class BaseNetworkable_GetConnectionsWithin_Patch

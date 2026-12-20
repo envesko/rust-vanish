@@ -62,11 +62,19 @@ Use two clients and a test account with `vanish.allow`. Back up the test instanc
 | Loading or reconnecting | With automatic Vanish enabled, disconnect during the initial snapshot and reconnect. A previous timer must not change the new connection. |
 | No permission | A player without Vanish permissions stays visible and cannot hide. |
 | Saved state | Revoke the last Vanish grant before reloading. The player stays visible. A vetoed restore retries on a later login if the grant is still valid. |
+| Revoked access after relocation | Enable underground relocation and above-ground recovery. Disconnect while hidden, revoke the last grant and reconnect. Verify the observer sees movement, collision works and metabolism resumes. Repeat after another plugin moves the sleeper and confirm the newer position wins. |
 | Vetoed reconnect | When Rust keeps a returning staff member hidden after a restore veto, check that a second client receives no signals or effects from them. Confirm normal output resumes when they reappear. |
+| Cancel a pending restore | With automatic Vanish off, restore one staff member and veto a second restore. Have the second player run `/vanish false`. Before unloading, copy `VanishPlayers.json` to an isolated test instance. Without the veto, only the first player should return hidden. Repeat with the second player still invisible in Rust. |
+| Hide again | After cancelling a saved restore, run `/vanish true`. Test a copy of the file before unload and another after disconnect. Confirm the player returns hidden unless the disconnect setting or their permissions require visibility. Check that other staff keep their own choices. |
+| Restore file | Confirm a change to an existing restore and an orderly unload both replace `oxide/data/VanishPlayers.json` on the test host. A successful save leaves no `.tmp` file behind. On a disposable copy, block the temporary write with chat notifications off. Check that only the affected staff member receives a warning, then restore write access and retry the indicated command. |
+| Inventory access | Check both targeted and aimed inventory commands. Revoke `vanish.invviewer` or disconnect during the delay and confirm the inventory stays closed. |
+| Metabolism | With “Disable metabolism in vanish” off, confirm that a hidden player’s metabolism continues normally. Check the pause resumes when enabled. |
 | Disconnect options | Turn off both automatic options and keeping staff hidden on disconnect. Regular staff return visible. Permanent staff return hidden without a reappearance sound. |
 | Door and storage locks | Confirm the reload shortcut respects attached locks. Only grant bypass with the hook enabled and `vanish.unlock`. Check unlocked objects still work. |
 | Cleanup | Check that ending spectate restores the hidden state. Unload with a reappearance veto active and verify normal visibility and interaction from both clients. |
 | Sleeping staff | Disconnect while hidden, then unload Vanish. Verify the sleeper is visible and interactive. Reload and confirm only eligible sleepers hide again. Repeat with underground relocation enabled. |
+| World save | Enable underground relocation. Save once above terrain, disconnect while hidden and save twice more to exercise Rust’s save cache. Load copies of both post-disconnect saves without Vanish. Verify the sleeper is at the original position in both. |
+| Later movement | Move a relocated sleeper with another plugin. Confirm the newer position on reconnect, then save and load a copy without Vanish to verify that no cached position overwrote it. |
 
 Outside the calendar event, mark the calendar checks as pending. Do not manufacture a claim or force an event to fill a test result.
 
