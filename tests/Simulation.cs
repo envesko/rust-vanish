@@ -328,6 +328,60 @@ partial class Simulation
             replacement.InitVanishedPlayers();
             Require(player.isInvisible == !allowed);
         });
+        foreach (string state in new[] { "visible", "native-only", "restored" })
+        Test($"Cancellation survives a restart without unload and preserves other restores, state={state}", () =>
+        {
+            var plugin = new Simulation();
+            plugin._hiddenOfflineData.Json = "[42,43,44]";
+            plugin.LoadData();
+            var other = new BasePlayer { userID = 43 };
+            plugin.OnPlayerConnected(other);
+            Require(other.isInvisible && !plugin._hiddenOffline.Contains(other.userID));
+            plugin.Disappear(new BasePlayer { userID = 45 }); // Not in the last save.
+            var player = new BasePlayer { isInvisible = state == "native-only" };
+            Interface.veto = state != "restored";
+            plugin.OnPlayerConnected(player);
+            Require(plugin._hiddenOffline.Contains(player.userID) == Interface.veto);
+            Interface.veto = false;
+            plugin.VanishCommand(player, "vanish", new[] { "false" });
+            Require(!player.isInvisible && !player.limitNetworking && other.isInvisible);
+            Require(plugin._hiddenOffline.SetEquals(new ulong[] { 44 }));
+
+            // An orderly Unload would mask a stale or incomplete VanishPlayers file.
+            var next = new Simulation();
+            next._hiddenOfflineData.Json = plugin.Saved;
+            next.LoadData();
+            Require(next._hiddenOffline.SetEquals(new ulong[] { 43, 44 }));
+            var returning = new BasePlayer { userID = 43 };
+            next.OnPlayerConnected(returning);
+            Require(returning.isInvisible);
+        });
+        Test("A reappearance veto leaves native concealment and the saved restore intact", () =>
+        {
+            var plugin = new Simulation();
+            plugin._hiddenOfflineData.Json = "[42]";
+            plugin.LoadData();
+            var player = new BasePlayer { isInvisible = true };
+            Interface.veto = true;
+            plugin.VanishCommand(player, "vanish", new[] { "false" });
+            Require(Interface.reappearCalls == 1 && player.isInvisible);
+            Require(plugin._hiddenOffline.Contains(player.userID) && plugin.Saved == "[42]");
+        });
+        Test("A failed cancellation write can be retried without restoring earlier cancellations", () =>
+        {
+            var plugin = new Simulation();
+            plugin._hiddenOfflineData.Json = "[42,43]";
+            plugin.LoadData();
+            plugin.VanishCommand(new BasePlayer(), "vanish", new[] { "false" });
+            var player = new BasePlayer { userID = 43 };
+            plugin.OnPlayerConnected(player);
+            plugin._hiddenOfflineData.FailWrite = true;
+            plugin.VanishCommand(player, "vanish", new[] { "false" });
+            Require(!player.isInvisible && plugin.Saved == "[43]");
+            plugin._hiddenOfflineData.FailWrite = false;
+            plugin.VanishCommand(player, "vanish", new[] { "false" });
+            Require(plugin.Saved == "[]");
+        });
         Test("A relocation record cannot veto cancellation for a visible player", () =>
         {
             var plugin = new Simulation();
@@ -584,10 +638,19 @@ partial class Simulation
     Simulation() { vanish = this; _hiddenPlayers = new(); }
     object _registeredhooks { get; set; }
     object _EmptyDmgList { get; set; }
-    class SavedData { public string Json = "null"; public T ReadObject<T>() => JsonConvert.DeserializeObject<T>(Json); }
+    class SavedData
+    {
+        public string Json = "null";
+        public T ReadObject<T>() => JsonConvert.DeserializeObject<T>(Json);
+        public bool FailWrite;
+        public void WriteObject<T>(T value)
+        {
+            if (FailWrite) throw new System.IO.IOException("Test write failed");
+            Json = JsonConvert.SerializeObject(value);
+        }
+    }
     readonly SavedData _hiddenOfflineData = new();
-    string Saved;
-    void SaveData() => Saved = JsonConvert.SerializeObject(_hiddenOffline);
+    string Saved => _hiddenOfflineData.Json;
     void Puts(string msg) {}
     void LogWarning(string msg) {}
     bool IsInvisible(BasePlayer player) => player._limitedNetworking;

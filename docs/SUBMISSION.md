@@ -14,6 +14,6 @@ Unload restores normal visibility for active staff and sleepers. Reload checks s
 
 The command accepts Boolean arguments in any capitalization. A null player list loads as empty. New automatic Vanish settings use the correct `vanish.allow` label and existing `vanish.use` labels still work.
 
-An explicit `/vanish false` also cancels a pending restore for visible staff. Inventory inspection rechecks the connection and permission when opening the panel. The physics update honors the metabolism setting. A disk-only save patch keeps temporary underground moves out of world saves.
+Running `/vanish false` cancels only that staff member’s saved restore, even if they are already visible. A reappearance veto preserves the entry. Inventory inspection rechecks the connection and permission when opening the panel. The physics update honors the metabolism setting. A disk-only save patch keeps temporary underground moves out of world saves.
 
 The offline simulation passed and the proposed file compiled against the December 18 Rust Linux references with Oxide 2.0.8159. Private server verification is still pending.

@@ -20,6 +20,7 @@ members = [member(signature) for signature in (
     "public class VanishedPlayers",
     "public class Configuration",
     "private void LoadData(",
+    "private void SaveData(",
     "private void InitVanishedPlayers(",
     "private void Unload(",
     "private void VanishCommand(",
@@ -38,9 +39,10 @@ members = [member(signature) for signature in (
     '[HarmonyPatch(typeof(Item), "SetItemOwnership", typeof(BasePlayer), typeof(string))',
 )]
 members.extend(line for line in code.splitlines()
-               if "private " in line and (" _hiddenOffline = new " in line or " _sleepPositions = " in line))
+               if "private " in line and any(field in line for field in
+                   (" _hiddenOffline = new ", " _savedRestores = new ", " _sleepPositions = ")))
 # These helpers are absent when comparing the unpatched upstream plugin.
-for signature in ("private bool RestoreSleepPosition(", '[HarmonyPatch(typeof(BasePlayer), "Save"',
+for signature in ("private void CancelSavedRestore(", "private bool RestoreSleepPosition(", '[HarmonyPatch(typeof(BasePlayer), "Save"',
                   "private void RestorePlayer(", "private void RemovePositionUpdates(", "private bool CanInteract(",
                   "private void RestoreVisibility(", "private bool CanRestore(", "private static bool HasConcealment(",
                   "private bool NeedsCleanup(", "private static bool ShouldFilterOutput(", "private void MoveSleeperBelowTerrain("):

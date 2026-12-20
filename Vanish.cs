@@ -363,6 +363,7 @@ namespace Oxide.Plugins
         }
 
         private DynamicConfigFile _hiddenOfflineData;
+        private HashSet<ulong> _savedRestores = new HashSet<ulong>();
 
         private void LoadData()
         {
@@ -374,12 +375,31 @@ namespace Oxide.Plugins
             {
                 _hiddenOffline = new HashSet<ulong>();
             }
+            // Successful restores leave the pending set but still belong in the restart file.
+            _savedRestores = new HashSet<ulong>(_hiddenOffline);
             Puts("Load Data");
         }
 
         private void SaveData()
         {
             _hiddenOfflineData.WriteObject(_hiddenOffline);
+        }
+
+        private void CancelSavedRestore(ulong id)
+        {
+            if (!_savedRestores.Contains(id)) return;
+
+            var remaining = new HashSet<ulong>(_savedRestores);
+            remaining.Remove(id);
+            try
+            {
+                _hiddenOfflineData.WriteObject(remaining);
+                _savedRestores = remaining;
+            }
+            catch (Exception ex)
+            {
+                LogWarning($"Could not update VanishPlayers. Retry /vanish false after fixing the save error. {ex.Message}");
+            }
         }
 
         #endregion Initialization
@@ -488,10 +508,10 @@ namespace Oxide.Plugins
                 {
                     if (IsInvisible(player) || (_hiddenOffline.Contains(player.userID) && player.isInvisible))
                         Reappear(player);
-                    else if (_hiddenOffline.Remove(player.userID))
+                    else
                     {
-                        RestoreSleepPosition(player);
-                        SaveData();
+                        if (_hiddenOffline.Remove(player.userID)) RestoreSleepPosition(player);
+                        CancelSavedRestore(player.userID);
                     }
                 }
                 return;
@@ -540,6 +560,7 @@ namespace Oxide.Plugins
 
             _hiddenOffline.Remove(player.userID);
             RestoreVisibility(player);
+            if (!force) CancelSavedRestore(player.userID);
             if (!player.IsConnected) return;
 
             if (config.EnableSound)
